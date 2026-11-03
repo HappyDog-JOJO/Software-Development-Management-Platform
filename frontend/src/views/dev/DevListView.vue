@@ -394,6 +394,18 @@ function onBatchSync(): void {
   syncDialogVisible.value = true
 }
 
+/**
+ * 批量同步时的默认「开发分支」：勾选的需求分支一致（且非空）就带出，
+ * 这样在列表里设置好的分支同步时不会丢、也不用重填。
+ */
+const syncDefaultBranch = computed(() => {
+  const list = syncableSelected.value
+  if (!list.length) return ''
+  const first = (list[0].branch ?? '').trim()
+  if (!first) return ''
+  return list.every((r) => (r.branch ?? '').trim() === first) ? first : ''
+})
+
 function onSyncDone(): void {
   selectedRows.value = []
   void load()
@@ -1307,6 +1319,7 @@ watch(
     <PingcodeSyncDialog
       v-model="syncDialogVisible"
       :ids="syncableSelected.map((r) => r.id)"
+      :default-branch="syncDefaultBranch"
       @done="onSyncDone"
     />
 

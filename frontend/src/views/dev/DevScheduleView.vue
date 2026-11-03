@@ -6,23 +6,39 @@
  * - 一条需求只能排一次：已排期的需求不再出现在「添加排期」的候选里（plan_release_date 非空即已排期）
  * - 列表内可直接改 / 清空预计上线时间，也支持勾选后批量设置同一天
  * - 排期精度两种：精确到日（2026-11-17）与只到月（2026-11）——点单元格前的「日 / 月」小标签即可切换
+ * - 操作栏可直接「开发」（进入开发中心），无需再跳任务池；列表内也能设置「开发分支」
+ *   （分支是平台自维护字段，同步 PingCode 时会默认带出并挂成工作项标签）
  * - 已上线的需求自动移出排期（改由「发布上线」页承接）
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchSchedule, fetchScheduleCandidates, setScheduleDate } from '@/api/devreq'
+import {
+  developDevRequest,
+  fetchSchedule,
+  fetchScheduleCandidates,
+  setDevRequestBranch,
+  setScheduleDate,
+} from '@/api/devreq'
 import { DEV_PRIORITY_CLASS, DEV_PRIORITY_OPTIONS, DEV_STATUS_CLASS } from '@/constants/devreq'
+import { canDevReq, canScheduleReq } from '@/constants/user'
+import { useAuthStore } from '@/stores/auth'
 import { useDictStore } from '@/stores/dict'
 import ColumnConfig from '@/components/ColumnConfig.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import { useColumnConfig } from '@/composables/useColumnConfig'
 import { useColumnWidths } from '@/composables/useColumnWidths'
-import { fmtDate, fmtDateTime } from '@/utils/format'
+import { fmtDate } from '@/utils/format'
 import type { DevPriority, DevRequest, DevStatus } from '@/types'
 
 const router = useRouter()
 const dict = useDictStore()
+const auth = useAuthStore()
+
+/** 可「开发」（认领开发，进入开发中心）：开发工程师 / 管理员 */
+const canDevelop = computed(() => canDevReq(auth.roles))
+/** 可编排排期（添加 / 批量设置 / 取消）：产品经理 / 管理员 */
+const canSchedule = computed(() => canScheduleReq(auth.roles))
 
 const today = fmtDate(new Date())
 /** 本周 = 今天起 7 天内（含今天），用于概览卡与行内标签 */
@@ -95,13 +111,12 @@ interface ScheduleColDef {
 /** 各列默认标题 / 宽度 / 对齐：与问题列表、需求列表同一套观感（15px 正文、带边框、可拖列宽） */
 const SCHEDULE_COL_DEFS: Record<string, ScheduleColDef> = {
   reqNo: { label: '需求编号', width: 200 },
-  title: { label: '需求标题', minWidth: 170 },
+  title: { label: '需求标题', minWidth: 198 },
   moduleName: { label: '模块', width: 86 },
   priority: { label: '优先级', width: 86, align: 'center' },
   status: { label: '状态', width: 102, align: 'center' },
-  planReleaseDate: { label: '预计上线时间', width: 208, align: 'center' },
-  // 设置人与设置时间合成一列（上下两行），把宽度留给标题；两行信息仍完整可见
-  planMeta: { label: '排期设置', width: 160 },
+  branch: { label: '开发分支', width: 130 },
+  planReleaseDate: { label: '预计上线时间', width: 226, align: 'center' },
 }
 
 /** 按列配置的顺序与显隐渲染（操作列固定在最右，不参与配置） */
@@ -343,6 +358,50 @@ async function onTogglePrecision(row: DevRequest): Promise<void> {
   }
 }
 
+/**
+ * 行内维护开发分支（开发工程师 / 管理员）。
+ * 分支是平台自维护字段（PingCode Open API 没有分支字段），同步 PingCode 时会默认带出。
+ */
+async function onEditBranch(row: DevRequest): Promise<void> {
+  const current = (row.branch ?? '').trim()
+  let value = ''
+  try {
+    const res = await ElMessageBox.prompt('', current ? '修改开发分支' : '设置开发分支', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: current,
+      inputPlaceholder: '如 fix108、release_20261103（留空=清除）',
+      inputValidator: (v: string) => (v ?? '').trim().length <= 100 || '最多 100 个字',
+    })
+    value = (res.value ?? '').trim()
+  } catch {
+    return
+  }
+  if (value === current) return
+  const res = await setDevRequestBranch(row.id, value)
+  ElMessage.success(res?.branch ? '开发分支已保存' : '开发分支已清除')
+  await load()
+}
+
+/** 正在「开发」的行（按钮 loading 用） */
+const developingId = ref(0)
+/** 排期池直接开发：确认后进入开发中心（与任务池「开发」同一接口） */
+async function onDevelop(row: DevRequest): Promise<void> {
+  await ElMessageBox.confirm(
+    `确定开发需求「${row.title}」吗？确认后需求进入开发中心。`,
+    '开发需求',
+    { confirmButtonText: '开发', cancelButtonText: '取消', type: 'info' },
+  )
+  developingId.value = row.id
+  try {
+    await developDevRequest(row.id)
+    ElMessage.success('已进入开发中心')
+    await load()
+  } finally {
+    developingId.value = 0
+  }
+}
+
 /** 列表「取消排期」 */
 async function onClear(row: DevRequest): Promise<void> {
   await ElMessageBox.confirm(
@@ -540,7 +599,7 @@ onMounted(() => {
     <div class="moon-card moon-card--tight">
       <div class="toolbar toolbar--actions-only">
         <div class="toolbar__actions">
-          <el-button type="primary" @click="openAdd">添加排期</el-button>
+          <el-button v-if="canSchedule" type="primary" @click="openAdd">添加排期</el-button>
           <el-select v-model="batchPrecision" style="width: 108px" @change="onBatchPrecisionChange">
             <el-option label="精确到日" value="day" />
             <el-option label="只到月" value="month" />
@@ -655,20 +714,37 @@ onMounted(() => {
                 </div>
               </template>
 
-              <!-- 排期设置：谁在什么时候排的（上下两行，窄列也能看全） -->
-              <template v-else-if="c.key === 'planMeta'">
-                <div class="meta-cell">
-                  <span class="meta-cell__who">{{ row.planReleaseBy || '—' }}</span>
-                  <span class="meta-cell__time">{{ fmtDateTime(row.planReleaseAt) }}</span>
-                </div>
+              <!-- 开发分支：点一下即可改（分支会作为标签同步到 PingCode） -->
+              <template v-else-if="c.key === 'branch'">
+                <el-tooltip
+                  v-if="row.branch"
+                  :content="canDevelop ? `点击修改（当前：${row.branch}）` : row.branch"
+                  placement="top"
+                  effect="light"
+                  :show-after="200"
+                >
+                  <a
+                    class="cell-code cell-code--link cell-nowrap"
+                    :class="{ 'branch-readonly': !canDevelop }"
+                    @click="canDevelop && onEditBranch(row)"
+                  >{{ row.branch }}</a>
+                </el-tooltip>
+                <a v-else-if="canDevelop" class="branch-empty" @click="onEditBranch(row)">设置分支</a>
+                <span v-else class="text-placeholder">—</span>
               </template>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="140" fixed="right" align="center">
+          <el-table-column label="操作" width="124" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button link type="primary" @click="goDetail(row)">详情</el-button>
-              <el-button link type="danger" @click="onClear(row)">取消排期</el-button>
+              <el-button
+                v-if="canDevelop && row.status === '需求池'"
+                link
+                type="primary"
+                :loading="developingId === row.id"
+                @click="onDevelop(row)"
+              >开发</el-button>
+              <el-button v-if="canSchedule" link type="danger" @click="onClear(row)">取消排期</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -824,21 +900,19 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.meta-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  line-height: 1.35;
-}
-
-.meta-cell__who {
-  white-space: nowrap;
-}
-
-.meta-cell__time {
-  font-size: 12.5px;
+.branch-empty {
   color: var(--color-text-secondary);
-  white-space: nowrap;
+  font-size: 13px;
+  border-bottom: 1px dashed currentColor;
+  cursor: pointer;
+}
+
+.branch-empty:hover {
+  color: var(--color-primary);
+}
+
+.branch-readonly {
+  cursor: default;
 }
 
 .plan-cell {
@@ -846,6 +920,12 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
+}
+
+/* 日期选择器吃掉剩余宽度：日精度要放得下 2026-11-04 十个字符 */
+.plan-cell :deep(.el-date-editor) {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* 精度标签：点击在「日 / 月」之间切换，做得小一点不抢日期 */
