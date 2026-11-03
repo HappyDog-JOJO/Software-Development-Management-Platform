@@ -101,6 +101,14 @@ export function canDevReq(roles: Role[] | undefined): boolean {
   return hasAny(roles, DEV_REQ_ROLES)
 }
 
+/** 可安排开发排期（排期池与需求池「加入排期」同权限：产品经理 / 管理员） */
+export const SCHEDULE_ROLES: Role[] = [ROLE_PM, ROLE_ADMIN]
+
+/** 可安排开发排期（设置预计上线时间） */
+export function canScheduleReq(roles: Role[] | undefined): boolean {
+  return hasAny(roles, SCHEDULE_ROLES)
+}
+
 /* ==================== 销售分析（输单）模块能力 ==================== */
 
 /** 可访问销售分析（输单）的角色：销售员 / 销售经理 / 管理员 */

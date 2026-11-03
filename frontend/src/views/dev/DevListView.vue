@@ -16,16 +16,16 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { useDictStore } from '@/stores/dict'
 import { useAuthStore } from '@/stores/auth'
-import { battlePublishDevRequest, developDevRequest, fetchDevBranches, fetchDevRequests, fetchPingcodeOptions, setDevRequestBranch, setDevRequestPriority } from '@/api/devreq'
+import { battlePublishDevRequest, developDevRequest, fetchDevBranches, fetchDevRequests, fetchPingcodeOptions, setDevRequestBranch, setDevRequestPriority, setScheduleDate } from '@/api/devreq'
 import type { PingcodeOption } from '@/api/devreq'
 import { exportPoolLog, exportReleasedLog } from '@/api/log'
 import { DEV_PRIORITY_CLASS, DEV_PRIORITY_OPTIONS, DEV_STATUS_CLASS, DEV_STATUS_OPTIONS } from '@/constants/devreq'
-import { canDevReq, canReviewReq, isAdmin, ROLE_PM } from '@/constants/user'
+import { canDevReq, canReviewReq, canScheduleReq, isAdmin, ROLE_PM } from '@/constants/user'
 import DevRequestActions from '@/components/DevRequestActions.vue'
 import PingcodeSyncDialog from '@/components/PingcodeSyncDialog.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import ColumnConfig from '@/components/ColumnConfig.vue'
-import { fileStamp, fmtDateTime } from '@/utils/format'
+import { fileStamp, fmtDate, fmtDateTime } from '@/utils/format'
 import { useColumnWidths } from '@/composables/useColumnWidths'
 import { useColumnConfig } from '@/composables/useColumnConfig'
 import type { DevPriority, DevQuery, DevRequest, DevStatus } from '@/types'
@@ -148,6 +148,8 @@ function isSelectable(r: DevRequest): boolean {
 }
 /** 发布上线记录页：展示上线时间列 + 时间筛选，不展示操作列 */
 const isReleasedStage = computed(() => props.released === true)
+/** 可安排排期（产品经理 / 管理员）：需求池行内「加入排期」按钮的显隐条件 */
+const canSchedule = computed(() => canScheduleReq(auth.user?.roles))
 
 /**
  * 按「列配置」的顺序与显隐生成实际渲染的列。
@@ -756,6 +758,80 @@ function goDetail(row: DevRequest): void {
   void router.push({ path: `/dev/reqs/${row.id}`, query })
 }
 
+/* ==================== 需求池「加入排期」 ==================== */
+/**
+ * 需求池行内「加入排期」：弹窗里直接选预计上线时间（精确到日 / 只到月），
+ * 保存走排期池同一个接口 devreqs/schedule-set，
+ * 需求随即离开「需求池」（planState=unscheduled 不再命中），出现在「任务池」。
+ */
+const planToday = fmtDate(new Date())
+const planThisMonth = planToday.slice(0, 7)
+const planDialogVisible = ref(false)
+const planRow = ref<DevRequest | null>(null)
+const planPrecision = ref<'day' | 'month'>('day')
+const planValue = ref('')
+const planSaving = ref(false)
+
+/** 需求池行是否展示「加入排期」：已排期的需求本就不在该页，这里只是双保险 */
+function showAddPlan(row: DevRequest): boolean {
+  return isPoolStage.value && canSchedule.value && row.status === '需求池' && !row.planReleaseDate
+}
+
+function openPlanDialog(row: DevRequest): void {
+  planRow.value = row
+  planPrecision.value = 'day'
+  planValue.value = ''
+  planDialogVisible.value = true
+}
+
+/** 切换精度时把已选值换算成对应格式，避免留下不合法的旧值 */
+function convertPlanValue(v: string, to: 'day' | 'month'): string {
+  if (!v) {
+    return ''
+  }
+  if (to === 'month') {
+    return v.slice(0, 7)
+  }
+  const first = v.slice(0, 7) + '-01'
+  return first < planToday ? planToday : first
+}
+
+function onPlanPrecisionChange(): void {
+  planValue.value = convertPlanValue(planValue.value, planPrecision.value)
+}
+
+/** 日期不能早于今天、月份不能早于本月（后端二次校验） */
+function disabledPlanDate(d: Date): boolean {
+  return fmtDate(d) < planToday
+}
+
+function disabledPlanMonth(d: Date): boolean {
+  return fmtDate(d).slice(0, 7) < planThisMonth
+}
+
+async function onPlanSubmit(): Promise<void> {
+  if (!planRow.value) {
+    return
+  }
+  if (!planValue.value) {
+    ElMessage.warning('请选择预计上线时间')
+    return
+  }
+  planSaving.value = true
+  try {
+    const res = await setScheduleDate([planRow.value.id], planValue.value)
+    if (res.updated > 0) {
+      ElMessage.success('已加入排期，需求已移到「任务池」')
+    } else {
+      ElMessage.info('预计上线时间没有变化')
+    }
+    planDialogVisible.value = false
+    await load()
+  } finally {
+    planSaving.value = false
+  }
+}
+
 /* —— 优先级行内调整（评审委员 / 产品经理 / 管理员；任意环节可调） —— */
 /** 是否可调整优先级：与后端 devreqs/priority 接口权限保持一致（评审委员/产品经理/管理员） */
 const canEditPriority = computed(() => canReviewReq(auth.roles) || auth.hasRole([ROLE_PM]))
@@ -1204,6 +1280,9 @@ watch(
           >
             <template #default="{ row }">
               <div class="cell--actions">
+                <el-button v-if="showAddPlan(row)" link type="primary" @click="openPlanDialog(row)">
+                  加入排期
+                </el-button>
                 <DevRequestActions :req="row" link @refresh="load" />
               </div>
             </template>
@@ -1230,6 +1309,41 @@ watch(
       :ids="syncableSelected.map((r) => r.id)"
       @done="onSyncDone"
     />
+
+    <!-- 需求池「加入排期」：只选预计上线时间，保存即移入任务池 -->
+    <el-dialog v-model="planDialogVisible" title="加入排期" width="480px" append-to-body>
+      <div class="plan-form">
+        <div class="plan-form__row">
+          <span class="plan-form__label">需求</span>
+          <span class="plan-form__val">{{ planRow?.reqNo }} {{ planRow?.title }}</span>
+        </div>
+        <div class="plan-form__row">
+          <span class="plan-form__label">精度</span>
+          <el-select v-model="planPrecision" style="width: 130px" @change="onPlanPrecisionChange">
+            <el-option label="精确到日" value="day" />
+            <el-option label="只到月" value="month" />
+          </el-select>
+        </div>
+        <div class="plan-form__row">
+          <span class="plan-form__label">预计上线</span>
+          <el-date-picker
+            v-model="planValue"
+            :type="planPrecision === 'month' ? 'month' : 'date'"
+            :value-format="planPrecision === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD'"
+            :placeholder="planPrecision === 'month' ? '选择月份' : '选择日期'"
+            :disabled-date="planPrecision === 'month' ? disabledPlanMonth : disabledPlanDate"
+            style="width: 200px"
+          />
+        </div>
+        <div class="plan-form__tip">
+          确定后该需求会离开「需求池」，进入「任务池」，由开发工程师领任务。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="planDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="planSaving" @click="onPlanSubmit">确定</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1375,5 +1489,35 @@ watch(
 /* 下拉项内直接展示胶囊，当前优先级高亮 */
 .is-active-priority {
   background: var(--color-primary-tint);
+}
+
+/* 需求池「加入排期」弹窗 */
+.plan-form__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.plan-form__label {
+  flex: 0 0 68px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.plan-form__val {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-form__tip {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
 }
 </style>
