@@ -19,7 +19,7 @@ import {
   setDevRequestBranch,
   setScheduleDate,
 } from '@/api/devreq'
-import { DEV_PRIORITY_CLASS, DEV_PRIORITY_OPTIONS, DEV_STATUS_CLASS } from '@/constants/devreq'
+import { DEV_FLOW_CLASS, DEV_PRIORITY_CLASS, DEV_PRIORITY_OPTIONS, devFlowStageOf } from '@/constants/devreq'
 import { canDevReq, canScheduleReq } from '@/constants/user'
 import { useAuthStore } from '@/stores/auth'
 import { useDictStore } from '@/stores/dict'
@@ -28,7 +28,7 @@ import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import { useColumnConfig } from '@/composables/useColumnConfig'
 import { useColumnWidths } from '@/composables/useColumnWidths'
 import { fmtDate } from '@/utils/format'
-import type { DevPriority, DevRequest, DevStatus } from '@/types'
+import type { DevPriority, DevRequest } from '@/types'
 
 const router = useRouter()
 const dict = useDictStore()
@@ -483,7 +483,8 @@ onMounted(() => {
         <div class="filter-inline__item">
           <span class="filter-inline__label">状态</span>
           <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 132px" @change="onSearch">
-            <el-option label="需求池" value="需求池" />
+            <!-- 本页的「需求池」状态都已在排期池定好上线时间 → 流程上属于任务池 -->
+            <el-option label="任务池" value="需求池" />
             <el-option label="开发中心" value="开发中心" />
           </el-select>
         </div>
@@ -612,7 +613,7 @@ onMounted(() => {
               </template>
 
               <template v-else-if="c.key === 'status'">
-                <span :class="DEV_STATUS_CLASS[row.status as DevStatus]">{{ row.status }}</span>
+                <span :class="DEV_FLOW_CLASS[devFlowStageOf(row)]">{{ devFlowStageOf(row) }}</span>
               </template>
 
               <!-- 预计上线时间：单元格内可直接改日期 -->
@@ -731,7 +732,7 @@ onMounted(() => {
         </el-table-column>
         <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
-            <span :class="DEV_STATUS_CLASS[row.status as DevStatus]">{{ row.status }}</span>
+            <span :class="DEV_FLOW_CLASS[devFlowStageOf(row)]">{{ devFlowStageOf(row) }}</span>
           </template>
         </el-table-column>
         <template #empty>

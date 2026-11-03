@@ -333,6 +333,12 @@ a {
   background: var(--color-greyblue-tint);
 }
 
+/* 任务池：介于「待排期」与「开发中」之间的等待态，用淡紫区分 */
+.pill--violet {
+  color: #6b4fa8;
+  background: #f2eefb;
+}
+
 /* —— 价值标签：描边样式 + 分级色相（与实心的状态胶囊形态区分）—— */
 .pill--value-high {
   color: #3f7d5f;

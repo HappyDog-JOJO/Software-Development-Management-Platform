@@ -11,7 +11,15 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { addDevRequestComment, fetchDevRequestNeighbors, getDevRequest, type DevNeighbors } from '@/api/devreq'
-import { DEV_PRIORITY_TAG, DEV_STAGES, DEV_STATUS_TAG, devStageIndex, type DevTagType } from '@/constants/devreq'
+import {
+  DEV_FLOW_STAGES,
+  DEV_FLOW_TAG,
+  DEV_PRIORITY_TAG,
+  devFlowIndex,
+  devFlowStageOf,
+  type DevFlowStage,
+  type DevTagType,
+} from '@/constants/devreq'
 import { logTypeClass } from '@/constants/issue'
 import DevRequestActions from '@/components/DevRequestActions.vue'
 import RoleTag from '@/components/RoleTag.vue'
@@ -41,12 +49,17 @@ const listScope = computed<Record<string, string>>(() => {
 
 const reqId = computed(() => Number(route.params.id) || 0)
 
-/** 步骤条进度：正常状态按五站序号；已驳回停在评审池；已取消不展示步骤条 */
+/**
+ * 步骤条进度：按流转六站（评审池→需求池→排期池→任务池→开发中心→已上线）。
+ * 已排期的需求池需求直接落在「任务池」；已驳回停在评审池；已取消（-1）不展示步骤条。
+ */
 const stepActive = computed(() => {
   if (!detail.value) return 0
-  if (detail.value.status === '已驳回') return 0
-  return devStageIndex(detail.value.status)
+  return devFlowIndex(detail.value)
 })
+
+/** 当前环节名：已排期待开发显示「任务池」，与列表状态列口径一致 */
+const flowStage = computed<DevFlowStage>(() => (detail.value ? devFlowStageOf(detail.value) : '评审池'))
 const isCancelled = computed(() => detail.value?.status === '已取消')
 /** 评审驳回（作废）：时间线停在评审池，轨道高亮转为红色语义 */
 const isRejected = computed(() => detail.value?.status === '已驳回')
@@ -58,6 +71,9 @@ const isRejected = computed(() => detail.value?.status === '已驳回')
 function tagProps(t: DevTagType): { type: 'primary' | 'success' | 'warning' | 'danger' | 'info'; class: string } {
   if (t === 'grey') {
     return { type: 'info', class: 'tag--grey' }
+  }
+  if (t === 'violet') {
+    return { type: 'primary', class: 'tag--violet' }
   }
   return { type: t, class: '' }
 }
@@ -240,7 +256,7 @@ watch(reqId, load)
       <!-- 环节进度：轻量阶段轨道（小圆点 + 细连线，当前环节高亮；替代默认 el-steps 的大图标样式） -->
       <div v-if="!isCancelled" class="moon-card steps-card">
         <div class="stage-rail">
-          <template v-for="(s, i) in DEV_STAGES" :key="s">
+          <template v-for="(s, i) in DEV_FLOW_STAGES" :key="s">
             <div
               class="stage-rail__stop"
               :class="{
@@ -253,7 +269,7 @@ watch(reqId, load)
               <span class="stage-rail__name">{{ s }}</span>
             </div>
             <span
-              v-if="i < DEV_STAGES.length - 1"
+              v-if="i < DEV_FLOW_STAGES.length - 1"
               class="stage-rail__line"
               :class="{ 'is-done': i < stepActive }"
               aria-hidden="true"
@@ -274,8 +290,8 @@ watch(reqId, load)
               <span class="issue-head__no">{{ detail.reqNo }}</span>
             </div>
             <div class="issue-head__tags">
-              <el-tag v-bind="tagProps(DEV_STATUS_TAG[detail.status])" effect="light" size="small">
-                {{ detail.status }}
+              <el-tag v-bind="tagProps(DEV_FLOW_TAG[flowStage])" effect="light" size="small">
+                {{ flowStage }}
               </el-tag>
               <el-tag v-bind="tagProps(DEV_PRIORITY_TAG[detail.priority])" effect="light" size="small">
                 {{ detail.priority }}
@@ -620,6 +636,13 @@ watch(reqId, load)
   --el-tag-bg-color: var(--color-greyblue-tint);
   --el-tag-border-color: transparent;
   --el-tag-text-color: #5d688e;
+}
+
+/* 紫色语义 tag（任务池：已排期待开发） */
+.issue-head__tags :deep(.tag--violet) {
+  --el-tag-bg-color: #f2eefb;
+  --el-tag-border-color: transparent;
+  --el-tag-text-color: #6b4fa8;
 }
 
 .issue-head__aside {

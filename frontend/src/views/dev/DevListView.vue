@@ -19,7 +19,13 @@ import { useAuthStore } from '@/stores/auth'
 import { battlePublishDevRequest, developDevRequest, fetchDevBranches, fetchDevRequests, fetchPingcodeOptions, setDevRequestBranch, setDevRequestPriority, setScheduleDate } from '@/api/devreq'
 import type { PingcodeOption } from '@/api/devreq'
 import { exportPoolLog, exportReleasedLog } from '@/api/log'
-import { DEV_PRIORITY_CLASS, DEV_PRIORITY_OPTIONS, DEV_STATUS_CLASS, DEV_STATUS_OPTIONS } from '@/constants/devreq'
+import {
+  DEV_FLOW_CLASS,
+  DEV_PRIORITY_CLASS,
+  DEV_PRIORITY_OPTIONS,
+  DEV_STATUS_OPTIONS,
+  devFlowStageOf,
+} from '@/constants/devreq'
 import { canDevReq, canReviewReq, canScheduleReq, isAdmin, ROLE_PM } from '@/constants/user'
 import DevRequestActions from '@/components/DevRequestActions.vue'
 import PingcodeSyncDialog from '@/components/PingcodeSyncDialog.vue'
@@ -230,7 +236,8 @@ const stageDesc = computed(() => {
 const filters = reactive({
   keyword: '',
   priority: '' as DevPriority | '',
-  status: '' as DevStatus | '',
+  /** 任务池是派生环节（需求池 + 已排期），筛选时映射为 status=需求池 & planState=scheduled */
+  status: '' as DevStatus | '任务池' | '',
   moduleId: undefined as number | undefined,
   /** 负责人筛选（PingCode 成员 id） */
   assigneeId: '' as string,
@@ -519,9 +526,15 @@ const sortOrder = ref<'ASC' | 'DESC'>(
 /** 列表查询参数（列表加载与导出共用，保证导出范围与当前筛选一致） */
 function buildQuery(): DevQuery {
   return {
-    status: props.stage ?? (filters.status || undefined),
-    // 任务池/需求池按「是否已排期」拆分（同一批需求，两处不重复）
-    planState: isTaskPool.value ? 'scheduled' : isPoolStage.value ? 'unscheduled' : undefined,
+    status: props.stage ?? (filters.status === '任务池' ? '需求池' : filters.status || undefined),
+    // 任务池/需求池按「是否已排期」拆分（同一批需求，两处不重复）；筛选选「任务池」时也按已排期过滤
+    planState: isTaskPool.value
+      ? 'scheduled'
+      : isPoolStage.value
+        ? 'unscheduled'
+        : filters.status === '任务池'
+          ? 'scheduled'
+          : undefined,
     mine: scopeMine.value ? '1' : undefined,
     hidePending: showHidePending.value && hidePending.value ? '1' : undefined,
     keyword: filters.keyword.trim() || undefined,
@@ -620,7 +633,7 @@ const EXPORT_CELL: Record<string, (r: DevRequest) => string | number> = {
   title: (r) => r.title,
   moduleName: (r) => r.moduleName || '—',
   priority: (r) => r.priority,
-  status: (r) => r.status,
+  status: (r) => devFlowStageOf(r),
   assigneeName: (r) => r.assigneeName || '—',
   branch: (r) => r.branch || '—',
   pingcodeTask: (r) => r.pingcodeTaskNo || (r.pingcodeTaskId ? '已同步' : '未同步'),
@@ -969,6 +982,8 @@ watch(
           <span class="filter-inline__label">状态</span>
           <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 132px" @change="load">
             <el-option v-for="s in DEV_STATUS_OPTIONS" :key="s" :label="s" :value="s" />
+            <!-- 派生环节：需求池里已排期的部分，与「任务池」页同口径 -->
+            <el-option label="任务池" value="任务池" />
           </el-select>
         </div>
         <!-- 发布上线记录页：按上线时间范围筛选 -->
@@ -1219,7 +1234,7 @@ watch(
               </template>
 
               <template v-else-if="c.key === 'status'">
-                <span :class="DEV_STATUS_CLASS[row.status as keyof typeof DEV_STATUS_CLASS]">{{ row.status }}</span>
+                <span :class="DEV_FLOW_CLASS[devFlowStageOf(row)]">{{ devFlowStageOf(row) }}</span>
               </template>
 
               <template v-else-if="c.key === 'submitterName'">
