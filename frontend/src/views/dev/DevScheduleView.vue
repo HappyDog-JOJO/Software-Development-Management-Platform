@@ -16,7 +16,7 @@ import { DEV_PRIORITY_CLASS, DEV_PRIORITY_OPTIONS, DEV_STATUS_CLASS } from '@/co
 import { useDictStore } from '@/stores/dict'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import { fmtDate, fmtDateTime } from '@/utils/format'
-import type { DevPriority, DevRequest, DevScheduleSummary, DevStatus } from '@/types'
+import type { DevPriority, DevRequest, DevStatus } from '@/types'
 
 const router = useRouter()
 const dict = useDictStore()
@@ -69,8 +69,58 @@ const rows = ref<DevRequest[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
-const summary = ref<DevScheduleSummary>({ total: 0, thisWeek: 0, overdue: 0 })
 const sortOrder = ref<'ASC' | 'DESC'>('ASC')
+
+/** 预计上线时间快捷筛选：全部 / 上月 / 本月 / 下个月 / 自定义区间 */
+type PlanRangeKey = 'all' | 'last' | 'this' | 'next' | 'custom'
+const PLAN_RANGE_OPTIONS: Array<{ label: string; value: PlanRangeKey }> = [
+  { label: '全部时间', value: 'all' },
+  { label: '上月', value: 'last' },
+  { label: '本月', value: 'this' },
+  { label: '下个月', value: 'next' },
+  { label: '自定义区间', value: 'custom' },
+]
+const planRange = ref<PlanRangeKey>('all')
+const customRange = ref<[string, string] | null>(null)
+
+/** 月份偏移：2026-11 + (-1) => 2026-10 */
+function monthKeyShift(base: string, delta: number): string {
+  const [y, m] = base.split('-').map(Number)
+  const d = new Date(y, m - 1 + delta, 1)
+  return fmtDate(d).slice(0, 7)
+}
+
+/** 快捷筛选换算成区间（后端按 YYYY-MM-DD 收）；全部或自定义未选全时返回 null */
+function planRangeBounds(): { start: string; end: string } | null {
+  if (planRange.value === 'all') return null
+  if (planRange.value === 'custom') {
+    const r = customRange.value
+    if (!r || !r[0] || !r[1]) return null
+    return { start: r[0], end: r[1] }
+  }
+  const key =
+    planRange.value === 'last'
+      ? monthKeyShift(thisMonth, -1)
+      : planRange.value === 'next'
+        ? monthKeyShift(thisMonth, 1)
+        : thisMonth
+  return { start: key + '-01', end: lastDayOfMonth(key) }
+}
+
+function onPlanRangeChange(): void {
+  if (planRange.value !== 'custom') customRange.value = null
+  onSearch()
+}
+
+/** 有任意筛选条件时，空态文案换成「当前筛选下没有排期」 */
+const hasFilter = computed(
+  () =>
+    !!filters.keyword.trim() ||
+    !!filters.priority ||
+    !!filters.status ||
+    filters.moduleId !== '' ||
+    planRange.value !== 'all',
+)
 
 const filters = reactive<{
   keyword: string
@@ -101,6 +151,11 @@ function buildQuery(): Record<string, string | number> {
   if (filters.priority) q.priority = filters.priority
   if (filters.status) q.status = filters.status
   if (filters.moduleId !== '') q.moduleId = filters.moduleId
+  const bounds = planRangeBounds()
+  if (bounds) {
+    q.planStart = bounds.start
+    q.planEnd = bounds.end
+  }
   return q
 }
 
@@ -110,7 +165,6 @@ async function load(): Promise<void> {
     const res = await fetchSchedule(buildQuery())
     rows.value = res.items
     total.value = res.total
-    summary.value = res.summary ?? { total: 0, thisWeek: 0, overdue: 0 }
   } finally {
     loading.value = false
   }
@@ -126,6 +180,8 @@ function onReset(): void {
   filters.priority = ''
   filters.status = ''
   filters.moduleId = ''
+  planRange.value = 'all'
+  customRange.value = null
   sortOrder.value = 'ASC'
   page.value = 1
   void load()
@@ -364,24 +420,6 @@ onMounted(() => {
       排期池：只从「评审通过」的需求里安排上线时间；已上线的需求不能排期、也不会出现在这里，同一条需求只会排一次。设置后需求会进入「任务池」，开发人员在那里领任务。
     </div>
 
-    <!-- 概览：已排期 / 本周内上线 / 已逾期 -->
-    <div class="kpi-row">
-      <div class="kpi">
-        <span class="kpi__label">已排期</span>
-        <span class="kpi__value">{{ summary.total }}</span>
-        <span class="kpi__hint">条待上线需求</span>
-      </div>
-      <div class="kpi">
-        <span class="kpi__label">本周内上线</span>
-        <span class="kpi__value kpi__value--primary">{{ summary.thisWeek }}</span>
-        <span class="kpi__hint">{{ today }} 至 {{ weekEnd }}</span>
-      </div>
-      <div class="kpi">
-        <span class="kpi__label">已逾期</span>
-        <span class="kpi__value kpi__value--danger">{{ summary.overdue }}</span>
-        <span class="kpi__hint">预计上线时间已过</span>
-      </div>
-    </div>
 
     <!-- 筛选 -->
     <div class="moon-card moon-card--tight">
@@ -404,6 +442,24 @@ onMounted(() => {
             <el-option label="需求池" value="需求池" />
             <el-option label="开发中心" value="开发中心" />
           </el-select>
+        </div>
+        <div class="filter-inline__item">
+          <span class="filter-inline__label">上线时间</span>
+          <el-select v-model="planRange" style="width: 130px" @change="onPlanRangeChange">
+            <el-option v-for="o in PLAN_RANGE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+        </div>
+        <div v-if="planRange === 'custom'" class="filter-inline__item">
+          <el-date-picker
+            v-model="customRange"
+            type="daterange"
+            start-placeholder="开始日期"
+            end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
+            unlink-panels
+            style="width: 250px"
+            @change="onSearch"
+          />
         </div>
         <div class="filter-inline__item">
           <span class="filter-inline__label">排序</span>
@@ -547,8 +603,12 @@ onMounted(() => {
 
         <template #empty>
           <EmptyIllustration
-            text="还没有排期"
-            sub-text="点左上角「添加排期」，从评审通过的需求里挑选并设定预计上线时间"
+            :text="hasFilter ? '当前筛选下没有排期' : '还没有排期'"
+            :sub-text="
+              hasFilter
+                ? '换个「上线时间」区间，或点「重置」清空筛选条件'
+                : '点左上角「添加排期」，从评审通过的需求里挑选并设定预计上线时间'
+            "
           />
         </template>
       </el-table>
@@ -669,47 +729,6 @@ onMounted(() => {
 
 
 <style scoped>
-/* 概览卡：三块，数值优先 */
-.kpi-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.kpi {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border-soft);
-}
-
-.kpi__label {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-}
-
-.kpi__value {
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: var(--color-text-primary);
-}
-
-.kpi__value--primary {
-  color: var(--color-primary);
-}
-
-.kpi__value--danger {
-  color: var(--color-danger);
-}
-
-.kpi__hint {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
 
 /* 筛选行：与需求列表同一套写法 */
 .filter-inline {

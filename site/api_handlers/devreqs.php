@@ -960,6 +960,31 @@ function qly_api_devreqs_schedule_candidates(): void
 }
 
 /**
+ * 读取一个预计上线时间区间端点（YYYY-MM-DD 或 YYYY-MM），不合法直接报错；空返回 ''。
+ */
+function qly_plan_bound(string $key): string
+{
+    $v = trim((string) qly_input($key, ''));
+    if ($v === '') {
+        return '';
+    }
+    if (preg_match('/^([0-9]{4})-([0-9]{2})$/', $v, $m) === 1) {
+        $y = (int) $m[1];
+        $mon = (int) $m[2];
+        if ($mon < 1 || $mon > 12) {
+            qly_fail('预计上线时间区间格式应为 YYYY-MM-DD');
+        }
+        return $key === 'planEnd'
+            ? sprintf('%04d-%02d-%02d', $y, $mon, (int) date('t', mktime(0, 0, 0, $mon, 1, $y)))
+            : sprintf('%04d-%02d-01', $y, $mon);
+    }
+    if (preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/', $v, $m) !== 1 || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+        qly_fail('预计上线时间区间格式应为 YYYY-MM-DD');
+    }
+    return $v;
+}
+
+/**
  * 开发排期 · 排期列表（已排期且未上线；上线后自动移出）。
  * 排序：预计上线日期近的在前（同一天按优先级），sortOrder=DESC 可反向。
  * 另附概览：已排期总数 / 本周内（含今天 7 天）/ 已逾期。
@@ -977,8 +1002,25 @@ function qly_api_devreqs_schedule(): void
     $offset = ($page - 1) * $pageSize;
     // 已上线的需求不再出现在排期里（上线后由「发布上线」页承接）
     $scheduled = " AND i.plan_release_date IS NOT NULL AND i.status IN ('需求池', '开发中心')";
-    $base = qly_devreq_base_from() . ' WHERE 1=1' . $filterWhere . $scheduled;
-    $params = array_merge($filterParams, $scopeParams);
+    // 预计上线时间区间筛选（planStart / planEnd，YYYY-MM-DD）：月排期与区间有交集就算命中
+    $rangeWhere = '';
+    $rangeParams = [];
+    $planStart = qly_plan_bound('planStart');
+    $planEnd = qly_plan_bound('planEnd');
+    if ($planStart !== '' || $planEnd !== '') {
+        $rangeWhere = " AND ((i.plan_release_precision = 'month'"
+            . ' AND i.plan_release_date <= :plan_range_end AND LAST_DAY(i.plan_release_date) >= :plan_range_start)'
+            . " OR ((i.plan_release_precision IS NULL OR i.plan_release_precision <> 'month')"
+            . ' AND i.plan_release_date BETWEEN :plan_day_start AND :plan_day_end))';
+        $rangeParams = [
+            ':plan_range_start' => $planStart !== '' ? $planStart : '1970-01-01',
+            ':plan_range_end' => $planEnd !== '' ? $planEnd : '2999-12-31',
+            ':plan_day_start' => $planStart !== '' ? $planStart : '1970-01-01',
+            ':plan_day_end' => $planEnd !== '' ? $planEnd : '2999-12-31',
+        ];
+    }
+    $base = qly_devreq_base_from() . ' WHERE 1=1' . $filterWhere . $scheduled . $rangeWhere;
+    $params = array_merge($filterParams, $scopeParams, $rangeParams);
     $total = (int) qly_val('SELECT COUNT(*)' . $base . $scopeWhere, $params);
     $dir = strtoupper((string) qly_input('sortOrder', 'ASC')) === 'DESC' ? 'DESC' : 'ASC';
     $rows = qly_all(
