@@ -14,7 +14,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchSchedule, fetchScheduleCandidates, setScheduleDate } from '@/api/devreq'
 import { DEV_PRIORITY_CLASS, DEV_PRIORITY_OPTIONS, DEV_STATUS_CLASS } from '@/constants/devreq'
 import { useDictStore } from '@/stores/dict'
+import ColumnConfig from '@/components/ColumnConfig.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
+import { useColumnConfig } from '@/composables/useColumnConfig'
+import { useColumnWidths } from '@/composables/useColumnWidths'
 import { fmtDate, fmtDateTime } from '@/utils/format'
 import type { DevPriority, DevRequest, DevStatus } from '@/types'
 
@@ -70,6 +73,51 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const sortOrder = ref<'ASC' | 'DESC'>('ASC')
+
+/**
+ * 列表标识：列宽记忆与列配置按「用户 + 页面」隔离，与其它列表页共用同一套机制。
+ */
+const tableId = 'dev-schedule'
+
+/** 表格列宽记忆（拖动后自动记住） */
+const colw = useColumnWidths(tableId)
+
+/** 列配置：控制列的显隐与顺序 */
+const colcfg = useColumnConfig(tableId)
+
+interface ScheduleColDef {
+  label: string
+  width?: number
+  minWidth?: number
+  align?: 'left' | 'center' | 'right'
+}
+
+/** 各列默认标题 / 宽度 / 对齐：与问题列表、需求列表同一套观感（15px 正文、带边框、可拖列宽） */
+const SCHEDULE_COL_DEFS: Record<string, ScheduleColDef> = {
+  reqNo: { label: '需求编号', width: 200 },
+  title: { label: '需求标题', minWidth: 170 },
+  moduleName: { label: '模块', width: 86 },
+  priority: { label: '优先级', width: 86, align: 'center' },
+  status: { label: '状态', width: 102, align: 'center' },
+  planReleaseDate: { label: '预计上线时间', width: 208, align: 'center' },
+  // 设置人与设置时间合成一列（上下两行），把宽度留给标题；两行信息仍完整可见
+  planMeta: { label: '排期设置', width: 160 },
+}
+
+/** 按列配置的顺序与显隐渲染（操作列固定在最右，不参与配置） */
+const scheduleColumns = computed(() =>
+  colcfg
+    .ordered()
+    .filter((c) => c.visible && SCHEDULE_COL_DEFS[c.key])
+    .map((c) => ({ key: c.key, ...SCHEDULE_COL_DEFS[c.key] })),
+)
+
+function registerColumns(): void {
+  colcfg.register([
+    ...Object.keys(SCHEDULE_COL_DEFS).map((key) => ({ key, label: SCHEDULE_COL_DEFS[key].label })),
+    { key: '操作', label: '操作', fixed: true },
+  ])
+}
 
 /** 预计上线时间快捷筛选：全部 / 上月 / 本月 / 下个月 / 自定义区间 */
 type PlanRangeKey = 'all' | 'last' | 'this' | 'next' | 'custom'
@@ -408,6 +456,7 @@ async function onConfirmAdd(): Promise<void> {
 const selectedCount = computed(() => selectedIds.value.length)
 
 onMounted(() => {
+  registerColumns()
   void load()
 })
 </script>
@@ -508,110 +557,122 @@ onMounted(() => {
             批量设置
           </el-button>
           <span v-if="selectedCount" class="select-hint">已选 {{ selectedCount }} 条</span>
-          <el-button text @click="load">刷新</el-button>
+          <ColumnConfig :config="colcfg" title="排期池" />
+          <el-button @click="load">刷新</el-button>
         </div>
       </div>
 
-      <el-table
-        v-loading="loading"
-        :data="rows"
-        row-key="id"
-        :row-class-name="rowClass"
-        style="width: 100%"
-        @selection-change="onSelectionChange"
-      >
-        <el-table-column type="selection" width="44" />
+      <!-- 与问题列表 / 需求列表同一套表格观感：带边框、斑马纹、列宽可拖、列可配置 -->
+      <div class="moon-table">
+        <el-table
+          @header-dragend="colw.onDragend"
+          border
+          stripe
+          v-loading="loading"
+          :data="rows"
+          row-key="id"
+          :row-class-name="rowClass"
+          @selection-change="onSelectionChange"
+        >
+          <el-table-column type="selection" width="40" />
 
-        <el-table-column label="需求编号" width="180">
-          <template #default="{ row }">
-            <el-button link type="primary" class="link-code" @click="goDetail(row)">
-              {{ row.reqNo }}
-            </el-button>
+          <template #empty>
+            <EmptyIllustration
+              :size="130"
+              :text="hasFilter ? '当前筛选下没有排期' : '还没有排期'"
+              :sub-text="
+                hasFilter
+                  ? '换个「上线时间」区间，或点「重置」清空筛选条件'
+                  : '点左上角「添加排期」，从评审通过的需求里挑选并设定预计上线时间'
+              "
+            />
           </template>
-        </el-table-column>
 
-        <el-table-column label="需求标题" min-width="260" show-overflow-tooltip>
-          <template #default="{ row }">
-            <span class="cell-title">{{ row.title }}</span>
-          </template>
-        </el-table-column>
+          <!-- 列按「列配置」的顺序与显隐动态渲染；操作列固定在最右，不参与配置 -->
+          <el-table-column
+            v-for="c in scheduleColumns"
+            :key="c.key"
+            :prop="c.key"
+            :label="c.label"
+            v-bind="colw.bind(c.key, c.width !== undefined ? { width: c.width } : { minWidth: c.minWidth })"
+            :align="c.align || 'left'"
+          >
+            <template #default="{ row }">
+              <template v-if="c.key === 'reqNo'">
+                <el-tooltip content="点击查看详情" placement="top" effect="light" :show-after="200">
+                  <a class="cell-code cell-code--link cell-nowrap" @click="goDetail(row)">{{ row.reqNo }}</a>
+                </el-tooltip>
+              </template>
 
-        <el-table-column label="模块" width="130" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.moduleName || '—' }}</template>
-        </el-table-column>
+              <template v-else-if="c.key === 'title'">
+                <el-tooltip :content="row.title" placement="top" effect="light" :show-after="200">
+                  <span class="cell-ellipsis">{{ row.title }}</span>
+                </el-tooltip>
+              </template>
 
-        <el-table-column label="优先级" width="96" align="center">
-          <template #default="{ row }">
-            <span :class="DEV_PRIORITY_CLASS[row.priority as DevPriority]">{{ row.priority }}</span>
-          </template>
-        </el-table-column>
+              <template v-else-if="c.key === 'moduleName'">
+                <el-tooltip :content="row.moduleName || '—'" placement="top" effect="light" :show-after="200">
+                  <span class="cell-nowrap">{{ row.moduleName || '—' }}</span>
+                </el-tooltip>
+              </template>
 
-        <el-table-column label="状态" width="104" align="center">
-          <template #default="{ row }">
-            <span :class="DEV_STATUS_CLASS[row.status as DevStatus]">{{ row.status }}</span>
-          </template>
-        </el-table-column>
+              <template v-else-if="c.key === 'priority'">
+                <span :class="DEV_PRIORITY_CLASS[row.priority as DevPriority]">{{ row.priority }}</span>
+              </template>
 
-        <el-table-column label="预计上线时间" width="260" align="center">
-          <template #default="{ row }">
-            <div class="plan-cell">
-              <el-tooltip
-                :content="isMonthRow(row) ? '只排到月（整月内上线），点击改为精确到日' : '精确到日，点击改为只到月'"
-                placement="top"
-              >
-                <el-tag
-                  class="plan-cell__mode"
-                  size="small"
-                  effect="plain"
-                  :type="isMonthRow(row) ? 'info' : 'primary'"
-                  @click="onTogglePrecision(row)"
-                >
-                  {{ isMonthRow(row) ? '月' : '日' }}
-                </el-tag>
-              </el-tooltip>
-              <el-date-picker
-                :model-value="planCellValue(row)"
-                :type="isMonthRow(row) ? 'month' : 'date'"
-                :placeholder="isMonthRow(row) ? '设置月份' : '设置日期'"
-                :value-format="isMonthRow(row) ? 'YYYY-MM' : 'YYYY-MM-DD'"
-                :disabled-date="isMonthRow(row) ? disabledMonth : disabledDate"
-                style="width: 138px"
-                @update:model-value="(v: string | null) => onRowDate(row, v)"
-              />
-              <el-tag v-if="isOverdue(row)" type="danger" size="small" effect="plain">逾期</el-tag>
-              <el-tag v-else-if="isThisWeek(row)" type="warning" size="small" effect="plain">本周</el-tag>
-            </div>
-          </template>
-        </el-table-column>
+              <template v-else-if="c.key === 'status'">
+                <span :class="DEV_STATUS_CLASS[row.status as DevStatus]">{{ row.status }}</span>
+              </template>
 
-        <el-table-column label="设置人" width="120" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.planReleaseBy || '—' }}</template>
-        </el-table-column>
+              <!-- 预计上线时间：单元格内可直接改日期 / 切精度 -->
+              <template v-else-if="c.key === 'planReleaseDate'">
+                <div class="plan-cell">
+                  <el-tooltip
+                    :content="isMonthRow(row) ? '只排到月（整月内上线），点击改为精确到日' : '精确到日，点击改为只到月'"
+                    placement="top"
+                  >
+                    <el-tag
+                      class="plan-cell__mode"
+                      size="small"
+                      effect="plain"
+                      :type="isMonthRow(row) ? 'info' : 'primary'"
+                      @click="onTogglePrecision(row)"
+                    >
+                      {{ isMonthRow(row) ? '月' : '日' }}
+                    </el-tag>
+                  </el-tooltip>
+                  <el-date-picker
+                    :model-value="planCellValue(row)"
+                    :type="isMonthRow(row) ? 'month' : 'date'"
+                    :placeholder="isMonthRow(row) ? '设置月份' : '设置日期'"
+                    :value-format="isMonthRow(row) ? 'YYYY-MM' : 'YYYY-MM-DD'"
+                    :disabled-date="isMonthRow(row) ? disabledMonth : disabledDate"
+                    style="width: 110px"
+                    @update:model-value="(v: string | null) => onRowDate(row, v)"
+                  />
+                  <el-tag v-if="isOverdue(row)" type="danger" size="small" effect="plain">逾期</el-tag>
+                  <el-tag v-else-if="isThisWeek(row)" type="warning" size="small" effect="plain">本周</el-tag>
+                </div>
+              </template>
 
-        <el-table-column label="设置时间" width="150">
-          <template #default="{ row }">
-            <span class="cell-nowrap">{{ fmtDateTime(row.planReleaseAt) }}</span>
-          </template>
-        </el-table-column>
+              <!-- 排期设置：谁在什么时候排的（上下两行，窄列也能看全） -->
+              <template v-else-if="c.key === 'planMeta'">
+                <div class="meta-cell">
+                  <span class="meta-cell__who">{{ row.planReleaseBy || '—' }}</span>
+                  <span class="meta-cell__time">{{ fmtDateTime(row.planReleaseAt) }}</span>
+                </div>
+              </template>
+            </template>
+          </el-table-column>
 
-        <el-table-column label="操作" width="140" fixed="right" align="center">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="goDetail(row)">详情</el-button>
-            <el-button link type="danger" @click="onClear(row)">取消排期</el-button>
-          </template>
-        </el-table-column>
-
-        <template #empty>
-          <EmptyIllustration
-            :text="hasFilter ? '当前筛选下没有排期' : '还没有排期'"
-            :sub-text="
-              hasFilter
-                ? '换个「上线时间」区间，或点「重置」清空筛选条件'
-                : '点左上角「添加排期」，从评审通过的需求里挑选并设定预计上线时间'
-            "
-          />
-        </template>
-      </el-table>
+          <el-table-column label="操作" width="140" fixed="right" align="center">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="goDetail(row)">详情</el-button>
+              <el-button link type="danger" @click="onClear(row)">取消排期</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
 
       <div class="pager">
         <el-pagination
@@ -759,20 +820,24 @@ onMounted(() => {
   color: var(--color-text-secondary);
 }
 
-.link-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
-}
-
-.cell-title {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.cell-nowrap {
   white-space: nowrap;
 }
 
-.cell-nowrap {
+.meta-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.35;
+}
+
+.meta-cell__who {
+  white-space: nowrap;
+}
+
+.meta-cell__time {
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
