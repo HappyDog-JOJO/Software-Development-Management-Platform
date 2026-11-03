@@ -628,15 +628,13 @@ const EXPORT_CELL: Record<string, (r: DevRequest) => string | number> = {
   submitterDepartmentName: (r) => r.submitterDepartmentName || '未分配部门',
   createdAt: (r) => fmtDateTime(r.createdAt),
   planReleaseDate: (r) => planText(r),
-  // 排期精度：月排期只导出到月（2026-11），日排期到日
   releasedAt: (r) => fmtDateTime(r.releasedAt),
 }
 
-/** 预计上线时间展示：月排期只到月（2026-11），日排期到日（2026-11-17） */
+/** 预计上线时间展示（精确到日）：2026-11-17 */
 function planText(r: DevRequest): string {
   const d = r.planReleaseDate ?? ''
-  if (!d) return '—'
-  return r.planReleasePrecision === 'month' ? d.slice(0, 7) : fmtDateTime(d).slice(0, 10)
+  return d ? fmtDateTime(d).slice(0, 10) : '—'
 }
 
 /** 导出列宽（按列 key）：编号/标题宽一些，其余按内容常规宽度 */
@@ -772,15 +770,13 @@ function goDetail(row: DevRequest): void {
 
 /* ==================== 需求池「加入排期」 ==================== */
 /**
- * 需求池行内「加入排期」：弹窗里直接选预计上线时间（精确到日 / 只到月），
+ * 需求池行内「加入排期」：弹窗里直接选预计上线时间（精确到日），
  * 保存走排期池同一个接口 devreqs/schedule-set，
  * 需求随即离开「需求池」（planState=unscheduled 不再命中），出现在「任务池」。
  */
 const planToday = fmtDate(new Date())
-const planThisMonth = planToday.slice(0, 7)
 const planDialogVisible = ref(false)
 const planRow = ref<DevRequest | null>(null)
-const planPrecision = ref<'day' | 'month'>('day')
 const planValue = ref('')
 const planSaving = ref(false)
 
@@ -791,34 +787,13 @@ function showAddPlan(row: DevRequest): boolean {
 
 function openPlanDialog(row: DevRequest): void {
   planRow.value = row
-  planPrecision.value = 'day'
   planValue.value = ''
   planDialogVisible.value = true
 }
 
-/** 切换精度时把已选值换算成对应格式，避免留下不合法的旧值 */
-function convertPlanValue(v: string, to: 'day' | 'month'): string {
-  if (!v) {
-    return ''
-  }
-  if (to === 'month') {
-    return v.slice(0, 7)
-  }
-  const first = v.slice(0, 7) + '-01'
-  return first < planToday ? planToday : first
-}
-
-function onPlanPrecisionChange(): void {
-  planValue.value = convertPlanValue(planValue.value, planPrecision.value)
-}
-
-/** 日期不能早于今天、月份不能早于本月（后端二次校验） */
+/** 日期不能早于今天（后端二次校验） */
 function disabledPlanDate(d: Date): boolean {
   return fmtDate(d) < planToday
-}
-
-function disabledPlanMonth(d: Date): boolean {
-  return fmtDate(d).slice(0, 7) < planThisMonth
 }
 
 async function onPlanSubmit(): Promise<void> {
@@ -1331,20 +1306,13 @@ watch(
           <span class="plan-form__val">{{ planRow?.reqNo }} {{ planRow?.title }}</span>
         </div>
         <div class="plan-form__row">
-          <span class="plan-form__label">精度</span>
-          <el-select v-model="planPrecision" style="width: 130px" @change="onPlanPrecisionChange">
-            <el-option label="精确到日" value="day" />
-            <el-option label="只到月" value="month" />
-          </el-select>
-        </div>
-        <div class="plan-form__row">
           <span class="plan-form__label">预计上线</span>
           <el-date-picker
             v-model="planValue"
-            :type="planPrecision === 'month' ? 'month' : 'date'"
-            :value-format="planPrecision === 'month' ? 'YYYY-MM' : 'YYYY-MM-DD'"
-            :placeholder="planPrecision === 'month' ? '选择月份' : '选择日期'"
-            :disabled-date="planPrecision === 'month' ? disabledPlanMonth : disabledPlanDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="选择日期"
+            :disabled-date="disabledPlanDate"
             style="width: 200px"
           />
         </div>
