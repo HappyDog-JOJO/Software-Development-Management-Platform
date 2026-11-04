@@ -181,6 +181,8 @@ export interface Issue {
   submitterId: number
   submitterName: string
   submitterAccount: string
+  /** 提交人手机号（详情接口返回；列表接口可能为 null 或缺失） */
+  submitterPhone?: string | null
   submitterDepartmentId: number | null
   submitterDepartmentName: string | null
   moduleId: number | null

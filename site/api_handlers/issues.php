@@ -91,6 +91,10 @@ function qly_issue_row_public(array $r, int $attachCount = 0): array
         'submitterId' => (int) $r['submitter_id'],
         'submitterName' => $r['submitter_name'],
         'submitterAccount' => $r['submitter_account'],
+        // 提交人手机号（详情页展示「姓名（手机号）」；列表 SQL 未 join user 时为 null）
+        'submitterPhone' => isset($r['submitter_phone']) && trim((string) $r['submitter_phone']) !== ''
+            ? (string) $r['submitter_phone']
+            : null,
         'submitterDepartmentId' => $r['department_id'] !== null ? (int) $r['department_id'] : null,
         'submitterDepartmentName' => $r['department_name'],
         'moduleId' => $r['module_id'] !== null ? (int) $r['module_id'] : null,
@@ -174,12 +178,14 @@ function qly_api_issues_detail(): void
     $user = qly_auth_user();
     $id = qly_input_int('id', 0);
     $row = qly_one(
-        'SELECT i.*, d.name AS department_name, m.name AS module_name, v.name AS value_name, c.name AS category_name
+        'SELECT i.*, d.name AS department_name, m.name AS module_name, v.name AS value_name, c.name AS category_name,
+                su.phone AS submitter_phone
            FROM `issue` i
            LEFT JOIN `department` d ON d.id = i.department_id
            LEFT JOIN `dict_item` m ON m.id = i.module_id
            LEFT JOIN `dict_item` v ON v.id = i.value_id
            LEFT JOIN `dict_item` c ON c.id = i.category_id
+           LEFT JOIN `user` su ON su.id = i.submitter_id
           WHERE i.id = :id',
         [':id' => $id]
     );

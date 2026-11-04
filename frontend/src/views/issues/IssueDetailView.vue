@@ -245,7 +245,7 @@ watch(issueId, (val, old) => {
             <div class="meta-list">
               <div class="meta-row">
                 <span class="meta-row__label">提交人</span>
-                <span class="meta-row__value">{{ detail.submitterName }}<span v-if="detail.submitterAccount && detail.submitterAccount !== detail.submitterName" class="meta-row__sub">{{ detail.submitterAccount }}</span></span>
+                <span class="meta-row__value">{{ detail.submitterName }}<span v-if="detail.submitterPhone" class="meta-row__phone">（{{ detail.submitterPhone }}）</span><span v-if="detail.submitterAccount && detail.submitterAccount !== detail.submitterName && detail.submitterAccount !== detail.submitterPhone" class="meta-row__sub">{{ detail.submitterAccount }}</span></span>
               </div>
               <div class="meta-row">
                 <span class="meta-row__label">提交部门</span>
@@ -535,6 +535,12 @@ watch(issueId, (val, old) => {
   color: var(--color-text-primary);
   text-align: right;
   word-break: break-all;
+}
+
+/* 提交人手机号：跟在姓名后面，弱化显示 */
+.meta-row__phone {
+  font-size: 13px;
+  color: var(--color-text-secondary);
 }
 
 .meta-row__sub {
