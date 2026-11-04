@@ -128,6 +128,7 @@ $routes = [
     'devreqs/schedule' => [['GET'], 'devreqs.php', 'qly_api_devreqs_schedule'],
     'devreqs/schedule-candidates' => [['GET'], 'devreqs.php', 'qly_api_devreqs_schedule_candidates'],
     'devreqs/schedule-set' => [['POST'], 'devreqs.php', 'qly_api_devreqs_schedule_set'],
+  'devreqs/insert-task' => [['POST'], 'devreqs.php', 'qly_api_devreqs_insert_task'],
     'devreqs/develop' => [['POST'], 'devreqs.php', 'qly_api_devreqs_develop'],
     'devreqs/battle-publish' => [['POST'], 'devreqs.php', 'qly_api_devreqs_battle_publish'],
     'devreqs/withdraw' => [['POST'], 'devreqs.php', 'qly_api_devreqs_withdraw'],

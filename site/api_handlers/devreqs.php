@@ -1096,6 +1096,87 @@ function qly_api_devreqs_schedule_set(): void
     qly_ok(['updated' => $changed], $date !== '' ? '预计上线时间已保存' : '已取消排期');
 }
 
+/**
+ * 任务插入：产品经理 / 管理员把一条「紧急插队任务」直接放进排期池（跳过评审排队）。
+ * 与普通需求的差别：不经评审池，创建即带预计上线时间 —— 排期池看得到、任务池可直接认领。
+ */
+function qly_api_devreqs_insert_task(): void
+{
+    $user = qly_auth_user();
+    if (!qly_can_schedule_req($user)) {
+        qly_forbidden('仅产品经理或管理员可插入任务');
+    }
+    $title = trim((string) qly_input('title', ''));
+    $description = trim((string) qly_input('description', ''));
+    $moduleId = qly_input_int('moduleId', 0);
+    $priority = trim((string) qly_input('priority', '紧急'));
+    if (!in_array($priority, qly_devreq_priorities(), true)) {
+        $priority = '紧急';
+    }
+    $date = trim((string) qly_input('planReleaseDate', ''));
+
+    if (mb_strlen($title) < 4) {
+        qly_fail('任务标题至少 4 个字');
+    }
+    if ($description === '') {
+        qly_fail('请填写任务说明（开发同学照着做）');
+    }
+    if ($moduleId <= 0) {
+        qly_fail('请选择所属模块');
+    }
+    $module = qly_one('SELECT * FROM `dict_item` WHERE id = :id AND type = :t', [':id' => $moduleId, ':t' => 'module']);
+    if (!$module) {
+        qly_fail('所属模块不存在');
+    }
+    if ((int) $module['status'] !== 1) {
+        qly_fail('该模块已停用，请选择其他模块');
+    }
+    if (preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/', $date, $dd) !== 1
+        || !checkdate((int) $dd[2], (int) $dd[3], (int) $dd[1])) {
+        qly_fail('预计上线时间格式应为 YYYY-MM-DD');
+    }
+    if ($date < date('Y-m-d')) {
+        qly_fail('预计上线时间不能早于今天');
+    }
+
+    $name = $user['name'] !== '' ? (string) $user['name'] : (string) $user['account'];
+    $now = date('Y-m-d H:i:s');
+    $reqNo = qly_devreq_no();
+    $id = qly_insert('dev_request', [
+        'req_no' => $reqNo,
+        'title' => $title,
+        'description' => $description,
+        'module_id' => $moduleId,
+        'module_name' => (string) $module['name'],
+        'priority' => $priority,
+        // 跳过评审池：直接落成「评审通过 + 已排期」，流程上就是任务池里的任务
+        'status' => '需求池',
+        'submitter_id' => (int) $user['id'],
+        'submitter_account' => (string) $user['account'],
+        'submitter_name' => $name,
+        'department_id' => $user['department_id'] !== null ? (int) $user['department_id'] : null,
+        'review_pending' => 0,
+        'reviewer_id' => (int) $user['id'],
+        'reviewer_name' => $name,
+        'review_comment' => '紧急插入任务（跳过评审）',
+        'reviewed_at' => $now,
+        'pool_at' => $now,
+        'plan_release_date' => $date,
+        'plan_release_by' => $name,
+        'plan_release_at' => $now,
+        'created_at' => $now,
+        'updated_at' => $now,
+    ]);
+    // 日志类型用「需求评审」：插入即视为一次自动通过的评审（时间线会显示，且不污染评审池队列）
+    qly_log(
+        $user,
+        '需求评审',
+        $reqNo,
+        '插入紧急任务（跳过评审）：' . $title . '（模块：' . $module['name'] . '，优先级：' . $priority . '，预计上线：' . $date . '）'
+    );
+    qly_ok(['id' => $id, 'reqNo' => $reqNo], '任务已插入排期池，可到任务池认领开发');
+}
+
 /** 开发（认领开发）：需求池 → 开发中心（开发工程师 / 管理员点击「开发」直接进入开发中心） */
 function qly_api_devreqs_develop(): void
 {

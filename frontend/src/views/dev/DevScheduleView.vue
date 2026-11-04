@@ -16,6 +16,7 @@ import {
   developDevRequest,
   fetchSchedule,
   fetchScheduleCandidates,
+  insertDevTask,
   setDevRequestBranch,
   setScheduleDate,
 } from '@/api/devreq'
@@ -113,44 +114,57 @@ function registerColumns(): void {
   ])
 }
 
-/** 预计上线时间快捷筛选：全部 / 上月 / 本月 / 下个月 / 自定义区间 */
-type PlanRangeKey = 'all' | 'last' | 'this' | 'next' | 'custom'
-const PLAN_RANGE_OPTIONS: Array<{ label: string; value: PlanRangeKey }> = [
-  { label: '全部时间', value: 'all' },
-  { label: '上月', value: 'last' },
-  { label: '本月', value: 'this' },
-  { label: '下个月', value: 'next' },
-  { label: '自定义区间', value: 'custom' },
-]
-const planRange = ref<PlanRangeKey>('all')
-const customRange = ref<[string, string] | null>(null)
+/** 上线时间筛选：今天 / 本周 / 本月 三个快捷区间 + 自定义日期区间（默认本月） */
+type QuickRangeKey = 'today' | 'week' | 'month'
 
-/** 月份偏移：2026-11 + (-1) => 2026-10 */
-function monthKeyShift(base: string, delta: number): string {
-  const [y, m] = base.split('-').map(Number)
-  const d = new Date(y, m - 1 + delta, 1)
-  return fmtDate(d).slice(0, 7)
+/** 本周区间：本周一 ~ 本周日 */
+function weekRangeBounds(): [string, string] {
+  const d = new Date()
+  const wd = d.getDay() === 0 ? 7 : d.getDay()
+  const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (wd - 1))
+  const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6)
+  return [fmtDate(mon), fmtDate(sun)]
 }
 
-/** 快捷筛选换算成区间（后端按 YYYY-MM-DD 收）；全部或自定义未选全时返回 null */
-function planRangeBounds(): { start: string; end: string } | null {
-  if (planRange.value === 'all') return null
-  if (planRange.value === 'custom') {
-    const r = customRange.value
-    if (!r || !r[0] || !r[1]) return null
-    return { start: r[0], end: r[1] }
-  }
-  const key =
-    planRange.value === 'last'
-      ? monthKeyShift(thisMonth, -1)
-      : planRange.value === 'next'
-        ? monthKeyShift(thisMonth, 1)
-        : thisMonth
-  return { start: key + '-01', end: lastDayOfMonth(key) }
+/** 本月区间：当月 1 号 ~ 当月最后一天 */
+function monthRangeBounds(): [string, string] {
+  return [thisMonth + '-01', lastDayOfMonth(thisMonth)]
 }
 
-function onPlanRangeChange(): void {
-  if (planRange.value !== 'custom') customRange.value = null
+/** 快捷按钮对应的区间 */
+function rangeOfQuick(key: QuickRangeKey): [string, string] {
+  if (key === 'today') return [today, today]
+  if (key === 'week') return weekRangeBounds()
+  return monthRangeBounds()
+}
+
+/** 当前生效的上线时间区间（null = 不限时间） */
+const upRange = ref<[string, string] | null>(monthRangeBounds())
+/** 快捷按钮高亮：跟着区间自动识别；手选日期落在三者之外时三个都不亮 */
+const quickRange = ref<QuickRangeKey | ''>('month')
+
+function sameRange(a: [string, string] | null, b: [string, string]): boolean {
+  return !!a && a[0] === b[0] && a[1] === b[1]
+}
+
+function detectQuick(r: [string, string] | null): QuickRangeKey | '' {
+  if (!r || !r[0] || !r[1]) return ''
+  const keys: QuickRangeKey[] = ['today', 'week', 'month']
+  return keys.find((k) => sameRange(r, rangeOfQuick(k))) ?? ''
+}
+
+/** 点快捷按钮：写入区间并查询 */
+function onQuickRangeChange(v: string | number | boolean | undefined): void {
+  const key = v === 'today' || v === 'week' || v === 'month' ? (v as QuickRangeKey) : ''
+  if (!key) return
+  upRange.value = rangeOfQuick(key)
+  quickRange.value = key
+  onSearch()
+}
+
+/** 手选 / 清空日期区间：反推按钮高亮后查询（清空 = 不限时间） */
+function onUpRangeChange(): void {
+  quickRange.value = detectQuick(upRange.value)
   onSearch()
 }
 
@@ -161,7 +175,7 @@ const hasFilter = computed(
     !!filters.priority ||
     !!filters.status ||
     filters.moduleId !== '' ||
-    planRange.value !== 'all',
+    !!upRange.value,
 )
 
 const filters = reactive<{
@@ -191,10 +205,10 @@ function buildQuery(): Record<string, string | number> {
   if (filters.priority) q.priority = filters.priority
   if (filters.status) q.status = filters.status
   if (filters.moduleId !== '') q.moduleId = filters.moduleId
-  const bounds = planRangeBounds()
-  if (bounds) {
-    q.planStart = bounds.start
-    q.planEnd = bounds.end
+  const r = upRange.value
+  if (r && r[0] && r[1]) {
+    q.planStart = r[0]
+    q.planEnd = r[1]
   }
   return q
 }
@@ -220,8 +234,8 @@ function onReset(): void {
   filters.priority = ''
   filters.status = ''
   filters.moduleId = ''
-  planRange.value = 'all'
-  customRange.value = null
+  upRange.value = monthRangeBounds()
+  quickRange.value = 'month'
   sortOrder.value = 'ASC'
   page.value = 1
   void load()
@@ -448,6 +462,81 @@ async function onConfirmAdd(): Promise<void> {
   await load()
 }
 
+/* ==================== 任务插入（跳过评审，直接进排期池）==================== */
+
+const insertVisible = ref(false)
+const insertSaving = ref(false)
+const insertForm = reactive<{
+  title: string
+  moduleId: number | ''
+  priority: DevPriority
+  planReleaseDate: string
+  description: string
+}>({
+  title: '',
+  moduleId: '',
+  priority: '紧急',
+  planReleaseDate: today,
+  description: '',
+})
+
+function openInsert(): void {
+  insertForm.title = ''
+  insertForm.moduleId = ''
+  insertForm.priority = '紧急'
+  insertForm.planReleaseDate = today
+  insertForm.description = ''
+  insertVisible.value = true
+}
+
+/** 插入后确保刚建的这条在当前筛选内（不然用户以为没成功） */
+function focusOnDate(date: string): void {
+  const r = upRange.value
+  if (r && date >= r[0] && date <= r[1]) return
+  const monthKey = date.slice(0, 7)
+  upRange.value = [monthKey + '-01', lastDayOfMonth(monthKey)]
+  quickRange.value = detectQuick(upRange.value)
+}
+
+async function onInsertSubmit(): Promise<void> {
+  const title = insertForm.title.trim()
+  const description = insertForm.description.trim()
+  if (title.length < 4) {
+    ElMessage.warning('任务标题至少 4 个字')
+    return
+  }
+  if (insertForm.moduleId === '') {
+    ElMessage.warning('请选择所属模块')
+    return
+  }
+  if (!description) {
+    ElMessage.warning('请填写任务说明（开发同学照着做）')
+    return
+  }
+  const date = insertForm.planReleaseDate
+  if (!date) {
+    ElMessage.warning('请选择预计上线时间')
+    return
+  }
+  insertSaving.value = true
+  try {
+    const res = await insertDevTask({
+      title,
+      description,
+      moduleId: Number(insertForm.moduleId),
+      priority: insertForm.priority,
+      planReleaseDate: date,
+    })
+    insertVisible.value = false
+    ElMessage.success('已插入排期池：' + res.reqNo)
+    focusOnDate(date)
+    page.value = 1
+    await load()
+  } finally {
+    insertSaving.value = false
+  }
+}
+
 const selectedCount = computed(() => selectedIds.value.length)
 
 onMounted(() => {
@@ -488,22 +577,23 @@ onMounted(() => {
             <el-option label="开发中心" value="开发中心" />
           </el-select>
         </div>
-        <div class="filter-inline__item">
+        <div class="filter-inline__item filter-inline__item--range">
           <span class="filter-inline__label">上线时间</span>
-          <el-select v-model="planRange" style="width: 130px" @change="onPlanRangeChange">
-            <el-option v-for="o in PLAN_RANGE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
-          </el-select>
-        </div>
-        <div v-if="planRange === 'custom'" class="filter-inline__item">
+          <!-- 快捷区间（今天 / 本周 / 本月）+ 常显日期区间：默认本月，清空日期即不限时间 -->
+          <el-radio-group :model-value="quickRange" @change="onQuickRangeChange">
+            <el-radio-button value="today">今天</el-radio-button>
+            <el-radio-button value="week">本周</el-radio-button>
+            <el-radio-button value="month">本月</el-radio-button>
+          </el-radio-group>
           <el-date-picker
-            v-model="customRange"
+            v-model="upRange"
             type="daterange"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
             value-format="YYYY-MM-DD"
             unlink-panels
-            style="width: 250px"
-            @change="onSearch"
+            class="range-picker"
+            @change="onUpRangeChange"
           />
         </div>
         <div class="filter-inline__item">
@@ -537,6 +627,7 @@ onMounted(() => {
       <div class="toolbar toolbar--actions-only">
         <div class="toolbar__actions">
           <el-button v-if="canSchedule" type="primary" @click="openAdd">添加排期</el-button>
+          <el-button v-if="canSchedule" type="warning" plain @click="openInsert">任务插入</el-button>
           <el-date-picker
             v-model="batchDate"
             type="date"
@@ -776,6 +867,57 @@ onMounted(() => {
         <el-button type="primary" :loading="saving" @click="onConfirmAdd">确定排期</el-button>
       </template>
     </el-dialog>
+
+    <!-- 任务插入：紧急任务跳过评审池排队，直接以「紧急」进排期池 / 任务池 -->
+    <el-dialog v-model="insertVisible" title="任务插入" width="620px" destroy-on-close>
+      <div class="add-tip">
+        紧急插入：跳过评审池排队，直接进排期池（状态为「任务池」），优先级默认「紧急」；评审意见记「紧急插入任务（跳过评审）」，后续在任务池由开发认领。
+      </div>
+      <el-form label-width="96px" @submit.prevent>
+        <el-form-item label="任务标题" required>
+          <el-input
+            v-model="insertForm.title"
+            maxlength="200"
+            show-word-limit
+            placeholder="一句话说清要做什么，如：客户导出报表时页面卡死"
+          />
+        </el-form-item>
+        <el-form-item label="所属模块" required>
+          <el-select v-model="insertForm.moduleId" placeholder="请选择模块" style="width: 100%">
+            <el-option v-for="it in dict.allOf('module')" :key="it.id" :label="it.name" :value="it.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="优先级">
+          <el-select v-model="insertForm.priority" style="width: 160px">
+            <el-option v-for="p in DEV_PRIORITY_OPTIONS" :key="p" :label="p" :value="p" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="预计上线" required>
+          <el-date-picker
+            v-model="insertForm.planReleaseDate"
+            type="date"
+            placeholder="预计上线时间"
+            value-format="YYYY-MM-DD"
+            :disabled-date="disabledDate"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="任务说明" required>
+          <el-input
+            v-model="insertForm.description"
+            type="textarea"
+            :rows="4"
+            maxlength="2000"
+            show-word-limit
+            placeholder="背景 / 要改成什么样 / 怎么算完成（开发同学照着做）"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="insertVisible = false">取消</el-button>
+        <el-button type="warning" :loading="insertSaving" @click="onInsertSubmit">插入任务</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -901,5 +1043,12 @@ onMounted(() => {
 .add-date__hint {
   font-size: 12px;
   color: var(--color-text-secondary);
+}
+
+/* 上线时间筛选：日期区间收窄到 260px，与分段按钮同高（36px 由主题统一）。
+   el-date-picker 的 class 不会带上本组件的 scoped 标记，所以要用 :deep 才生效。 */
+.filter-inline__item--range :deep(.range-picker) {
+  flex: 0 0 auto;
+  width: 260px;
 }
 </style>

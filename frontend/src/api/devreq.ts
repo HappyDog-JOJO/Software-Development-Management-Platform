@@ -110,6 +110,21 @@ export function fetchSchedule(params: DevQuery = {}): Promise<DevScheduleResult>
   return http.get<DevScheduleResult>('/api.php?r=devreqs/schedule', params)
 }
 
+/** 任务插入：跳过评审排队，直接建一条带预计上线时间的紧急任务（产品经理 / 管理员） */
+export interface InsertTaskPayload {
+  title: string
+  description: string
+  moduleId: number
+  /** 默认「紧急」 */
+  priority?: DevPriority
+  /** 预计上线时间 YYYY-MM-DD（必填，不能早于今天） */
+  planReleaseDate: string
+}
+
+export function insertDevTask(payload: InsertTaskPayload): Promise<{ id: number; reqNo: string }> {
+  return http.post<{ id: number; reqNo: string }>('/api.php?r=devreqs/insert-task', payload)
+}
+
 /** 设置 / 修改 / 取消预计上线时间（传空字符串=取消排期；支持批量传 ids） */
 export function setScheduleDate(
   ids: number[],
