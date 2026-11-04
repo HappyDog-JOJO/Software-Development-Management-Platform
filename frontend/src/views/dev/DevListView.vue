@@ -152,8 +152,10 @@ const canBatchDevelop = computed(() => canDevReq(auth.roles))
 function isSelectable(r: DevRequest): boolean {
   return isTaskPool.value ? r.status === '需求池' : r.status === '开发中心'
 }
-/** 发布上线记录页：展示上线时间列 + 时间筛选，不展示操作列 */
+/** 发布上线记录页：展示上线时间列 + 时间筛选；操作列仅给管理员（撤回：已上线 → 开发中心） */
 const isReleasedStage = computed(() => props.released === true)
+/** 发布上线页的撤回按钮：仅管理员（与后端 devreqs/withdraw 的权限一致） */
+const canWithdrawReleased = computed(() => auth.isAdmin)
 /** 可安排排期（产品经理 / 管理员）：需求池行内「加入排期」按钮的显隐条件 */
 const canSchedule = computed(() => canScheduleReq(auth.user?.roles))
 
@@ -1278,11 +1280,11 @@ watch(
           </el-table-column>
 
           <!-- 操作列：编号列可点击进详情，不再重复放「详情」按钮。
-               发布上线记录页（已上线终态）无操作，不展示该列。 -->
+               发布上线记录页只给管理员展示「撤回」（已上线 → 开发中心，PingCode 工作项保留）。 -->
           <el-table-column
-            v-if="!isReleasedStage"
+            v-if="!isReleasedStage || canWithdrawReleased"
             label="操作"
-            :width="colw.bind('操作', { width: isTaskPool ? 160 : 220 }).width"
+            :width="colw.bind('操作', { width: isReleasedStage ? 110 : isTaskPool ? 160 : 220 }).width"
             fixed="right"
             align="center"
           >

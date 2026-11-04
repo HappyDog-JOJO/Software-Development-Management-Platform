@@ -287,9 +287,11 @@ async function onRejectSubmit(): Promise<void> {
 async function onWithdraw(): Promise<void> {
   const target = withdrawTarget.value
   if (!target) return
-  // 已同步到 PingCode：撤回会一并删除对应工作项（不可恢复），文案需明示
+  // 已同步到 PingCode：已上线 → 开发中心只退本地进度（工作项保留）；其它环节会一并删除（不可恢复）
   const pcHint = props.req.pingcodeTaskId
-    ? `该需求已同步到 PingCode（${props.req.pingcodeTaskNo || '工作项'}），撤回会一并删除该 PingCode 工作项（不可恢复）。`
+    ? target === '开发中心'
+      ? `该需求已同步到 PingCode（${props.req.pingcodeTaskNo || '工作项'}），撤回只退回本地进度，PingCode 工作项会保留、不会删除。`
+      : `该需求已同步到 PingCode（${props.req.pingcodeTaskNo || '工作项'}），撤回会一并删除该 PingCode 工作项（不可恢复）。`
     : ''
   // 撤回后不再是「评审通过」：已排期的需求会一并清空排期（后端同步处理）
   const planHint =
@@ -314,7 +316,7 @@ async function onWithdraw(): Promise<void> {
 /* —— 发布上线（开发中心 → 已上线；开发工程师或管理员） —— */
 async function onBattlePublish(): Promise<void> {
   await ElMessageBox.confirm(
-    `确定将「${props.req.title}」发布上线吗？发布后立即上线（记录上线时间），不可撤回。`,
+    `确定将「${props.req.title}」发布上线吗？发布后立即上线并记录上线时间；如误操作，管理员可在「发布上线」列表点「撤回」退回开发中心。`,
     '发布上线',
     { confirmButtonText: '确定发布', cancelButtonText: '取消', type: 'warning' },
   )

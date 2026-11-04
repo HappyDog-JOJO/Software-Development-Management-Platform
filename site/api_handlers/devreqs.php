@@ -1269,8 +1269,10 @@ function qly_api_devreqs_battle_publish(): void
  * 流转规则：需求池 → 评审池；开发中心 → 需求池；已上线 → 开发中心。
  * 回退时清理该环节产生的登记（评审结果/进入开发/上线登记），保证状态与字段自洽；
  * 退回评审池时同时清除评审待定标记（等待重新评审）。操作写入流转日志并通知相关人。
- * 若该需求已同步到 PingCode（pingcode_task_id 非空），撤回时一并删除对应 PingCode 工作项；
- * 删除失败则中止撤回（保持内外一致），由用户重试或先手动处理 PingCode。
+ * PingCode 工作项：已上线 → 开发中心（发布上线页的「撤回」）只退回本地进度，
+ *   PingCode 上的工作项保留、不删除（开发还要继续跟进），同步记录与负责人一并保留；
+ *   其它环节（开发中心 → 需求池、需求池 → 评审池）仍会删除对应 PingCode 工作项，
+ *   删除失败则中止撤回（保持内外一致），由用户重试或先手动处理 PingCode。
  */
 function qly_api_devreqs_withdraw(): void
 {
@@ -1300,7 +1302,10 @@ function qly_api_devreqs_withdraw(): void
     $pcTaskId = trim((string) ($row['pingcode_task_id'] ?? ''));
     $pcTaskNo = trim((string) ($row['pingcode_task_no'] ?? ''));
     $pingcodeDeleted = false;
-    if ($pcTaskId !== '') {
+    // 已上线 → 开发中心：撤回只是把进度退回开发中心继续改，PingCode 上的工作项还要继续跟进，
+    // 因此保留不删除（同步记录、负责人一并保留）。
+    $keepPingcode = ($status === '已上线');
+    if ($pcTaskId !== '' && !$keepPingcode) {
         require_once __DIR__ . '/../inc/pingcode.php';
         if (!qly_pingcode_configured()) {
             qly_fail('该需求已同步到 PingCode，但 PingCode 未配置（缺少 PINGCODE_CLIENT_ID / PINGCODE_CLIENT_SECRET / PINGCODE_PROJECT_ID），无法撤回；请先在 .env 补充配置');
@@ -1384,7 +1389,9 @@ function qly_api_devreqs_withdraw(): void
     if ($pingcodeDeleted) {
         $logContent .= '；已删除 PingCode 工作项' . ($pcTaskNo !== '' ? '（' . $pcTaskNo . '）' : '');
     } elseif ($pcTaskId !== '') {
-        $logContent .= '；PingCode 工作项未删除（已保留同步记录）';
+        $logContent .= $keepPingcode
+            ? '；PingCode 工作项已保留未删除（' . ($pcTaskNo !== '' ? $pcTaskNo : '已同步') . '）'
+            : '；PingCode 工作项未删除（已保留同步记录）';
     }
     qly_log($user, '需求撤回', (string) $row['req_no'], $logContent);
     // 通知提交人（进度被退回）与开发工程师（退回后重新出现在待处理环节）
@@ -1400,10 +1407,16 @@ function qly_api_devreqs_withdraw(): void
         (int) $user['id']
     );
     qly_ok(
-        ['status' => $target, 'pingcodeDeleted' => $pingcodeDeleted, 'planCleared' => $clearedPlanDate !== ''],
+        [
+            'status' => $target,
+            'pingcodeDeleted' => $pingcodeDeleted,
+            'pingcodeKept' => $keepPingcode && $pcTaskId !== '',
+            'planCleared' => $clearedPlanDate !== '',
+        ],
         '已撤回到「' . $target . '」'
         . ($clearedPlanDate !== '' ? '，并清空了排期（原预计上线：' . $clearedPlanDate . '）' : '')
         . ($pingcodeDeleted ? '，并删除了 PingCode 工作项' : '')
+        . ($keepPingcode && $pcTaskId !== '' ? '，PingCode 工作项已保留（未删除）' : '')
     );
 }
 
