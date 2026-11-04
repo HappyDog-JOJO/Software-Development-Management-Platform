@@ -1587,6 +1587,67 @@ function qly_api_devreqs_branch(): void
 }
 
 /**
+ * 指定负责人（开发中心列表行内编辑；产品经理 / 管理员）。
+ * 负责人取 PingCode 项目成员：assignee_id 存成员 ID、assignee_name 存成员姓名，
+ * 与「负责人」筛选、开发中心「我的任务」（按姓名匹配当前登录人）口径一致；memberId 传空 = 清除负责人。
+ * 已同步到 PingCode 的需求只改平台记录，工作项上的负责人不会跟着变（Open API 未封装更新接口）。
+ */
+function qly_api_devreqs_assignee(): void
+{
+    $user = qly_auth_user();
+    if (!qly_can_schedule_req($user)) {
+        qly_forbidden('仅产品经理或管理员可指定负责人');
+    }
+    $id = qly_input_int('id', 0);
+    $memberId = trim((string) qly_input('memberId', ''));
+    $memberName = trim((string) qly_input('memberName', ''));
+    if ($memberName === '') {
+        // 传空 = 清除负责人
+        $memberId = '';
+    }
+    if (mb_strlen($memberName) > 60) {
+        qly_fail('负责人姓名过长');
+    }
+    $row = qly_one('SELECT * FROM `dev_request` WHERE id = :id', [':id' => $id]);
+    if (!$row) {
+        qly_fail('需求不存在');
+    }
+    $beforeName = trim((string) ($row['assignee_name'] ?? ''));
+    $beforeId = trim((string) ($row['assignee_id'] ?? ''));
+    if ($beforeName === $memberName && $beforeId === $memberId) {
+        qly_ok(['assigneeId' => $memberId, 'assigneeName' => $memberName], '负责人未变化');
+    }
+    $now = date('Y-m-d H:i:s');
+    qly_update('dev_request', $id, [
+        'assignee_id' => $memberId !== '' ? $memberId : null,
+        'assignee_name' => $memberName !== '' ? $memberName : null,
+        'updated_at' => $now,
+    ]);
+    qly_devreq_save_change($user, $id, [[
+        'field' => 'assignee',
+        'label' => '负责人',
+        'before' => $beforeName,
+        'after' => $memberName,
+    ]]);
+    qly_log(
+        $user,
+        '需求开发',
+        (string) $row['req_no'],
+        '更新负责人：' . $row['title'] . '（' . ($beforeName !== '' ? $beforeName : '空') . ' → ' . ($memberName !== '' ? $memberName : '空') . '）'
+    );
+    $synced = trim((string) ($row['pingcode_task_id'] ?? '')) !== '';
+    $msg = $memberName !== '' ? '负责人已改为 ' . $memberName : '负责人已清空';
+    if ($synced) {
+        $msg .= '（已同步 PingCode 的需求，此处只改平台记录）';
+    }
+    qly_ok([
+        'assigneeId' => $memberId,
+        'assigneeName' => $memberName,
+        'pingcodeSynced' => $synced,
+    ], $msg);
+}
+
+/**
  * 同步任务到 PingCode（开发中心操作；开发工程师/管理员，支持批量）。
  * 在 PingCode「快工单」项目创建「史诗」类型工作项。支持弹窗传入的关键字段：
  * - 单条：fields.title / fields.description（可改），其余同批量

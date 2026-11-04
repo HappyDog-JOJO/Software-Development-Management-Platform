@@ -222,6 +222,21 @@ export function setDevRequestBranch(id: number, branch: string): Promise<{ branc
   return http.post<{ branch: string }>('/api.php?r=devreqs/branch', { id, branch })
 }
 
+/**
+ * 指定负责人（开发中心列表行内编辑；产品经理/管理员）。
+ * memberId 为空且 memberName 为空 = 清除负责人；已同步 PingCode 的需求只改平台记录。
+ */
+export function setDevRequestAssignee(
+  id: number,
+  memberId: string,
+  memberName: string,
+): Promise<{ assigneeId: string; assigneeName: string; pingcodeSynced: boolean }> {
+  return http.post<{ assigneeId: string; assigneeName: string; pingcodeSynced: boolean }>(
+    '/api.php?r=devreqs/assignee',
+    { id, memberId, memberName },
+  )
+}
+
 /** 同步任务到 PingCode（开发工程师/管理员，支持批量；已同步的自动跳过）；可带弹窗字段 */
 export function syncTaskDevRequest(
   ids: number[],

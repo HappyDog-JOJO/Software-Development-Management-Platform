@@ -16,7 +16,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { useDictStore } from '@/stores/dict'
 import { useAuthStore } from '@/stores/auth'
-import { battlePublishDevRequest, developDevRequest, fetchDevBranches, fetchDevRequests, fetchPingcodeOptions, setDevRequestBranch, setDevRequestPriority, setScheduleDate } from '@/api/devreq'
+import { battlePublishDevRequest, developDevRequest, fetchDevBranches, fetchDevRequests, fetchPingcodeOptions, setDevRequestAssignee, setDevRequestBranch, setDevRequestPriority, setScheduleDate } from '@/api/devreq'
 import type { PingcodeOption } from '@/api/devreq'
 import { exportPoolLog, exportReleasedLog } from '@/api/log'
 import {
@@ -268,6 +268,70 @@ async function loadAssigneeOptions(): Promise<void> {
     assigneeOptions.value = res.members
   } catch {
     assigneeOptions.value = []
+  }
+}
+
+/**
+ * 开发中心：行内指定负责人（产品经理 / 管理员，与后端 qly_can_schedule_req 一致）。
+ * 负责人是 PingCode 项目成员，选中即写 assignee_id + assignee_name，「我的任务」按姓名匹配。
+ */
+const canEditAssignee = computed(() => isBattleStage.value && canSchedule.value)
+const assigneeDialogVisible = ref(false)
+const assigneeSaving = ref(false)
+const assigneeRow = ref<DevRequest | null>(null)
+const assigneeValue = ref('')
+/** 当前负责人不在 PingCode 成员列表里时的兜底选项（如认领时写入的平台用户姓名） */
+const assigneeExtra = ref<{ name: string } | null>(null)
+
+async function openAssignee(row: DevRequest): Promise<void> {
+  assigneeRow.value = row
+  assigneeValue.value = row.assigneeId ?? ''
+  assigneeExtra.value = null
+  assigneeDialogVisible.value = true
+  await loadAssigneeOptions()
+  const name = (row.assigneeName ?? '').trim()
+  if (name === '') return
+  // 认领时只写了姓名（没有 PingCode 成员 id）→ 用同名成员补上 id，避免弹窗空着、误保存把负责人清掉
+  const hit = assigneeOptions.value.find((m) => m.name === name)
+  if (hit) {
+    assigneeValue.value = hit.id
+  } else {
+    assigneeExtra.value = { name }
+    assigneeValue.value = 'local:' + name
+  }
+}
+
+async function onAssigneeSubmit(): Promise<void> {
+  const row = assigneeRow.value
+  if (!row) return
+  const v = assigneeValue.value || ''
+  let memberId = ''
+  let memberName = ''
+  if (v.startsWith('local:')) {
+    memberName = v.slice(6)
+  } else if (v !== '') {
+    const hit = assigneeOptions.value.find((m) => m.id === v)
+    if (!hit) {
+      ElMessage.warning('请选择负责人')
+      return
+    }
+    memberId = hit.id
+    memberName = hit.name
+  }
+  if ((row.assigneeName ?? '') === memberName && (row.assigneeId ?? '') === memberId) {
+    assigneeDialogVisible.value = false
+    return
+  }
+  assigneeSaving.value = true
+  try {
+    await setDevRequestAssignee(row.id, memberId, memberName)
+    ElMessage.success(memberName ? '负责人已改为 ' + memberName : '负责人已清空')
+    assigneeDialogVisible.value = false
+    await load()
+  } catch {
+    /* 错误提示由 http 拦截器统一弹出 */
+  } finally {
+    assigneeSaving.value = false
   }
 }
 
@@ -1168,9 +1232,21 @@ watch(
                 <span class="cell-nowrap">{{ row.moduleName || '—' }}</span>
               </template>
 
-              <!-- 负责人（同步到 PingCode 时选定的成员） -->
+              <!-- 负责人（PingCode 成员）：开发中心里产品经理/管理员可点击修改 -->
               <template v-else-if="c.key === 'assigneeName'">
-                <span v-if="row.assigneeName" class="cell-nowrap">{{ row.assigneeName }}</span>
+                <el-tooltip
+                  v-if="row.assigneeName"
+                  :content="canEditAssignee ? `点击修改（当前：${row.assigneeName}）` : row.assigneeName"
+                  placement="top"
+                  effect="light"
+                  :show-after="200"
+                >
+                  <span
+                    :class="['cell-nowrap', canEditAssignee ? 'assignee-edit' : '']"
+                    @click="canEditAssignee && openAssignee(row)"
+                  >{{ row.assigneeName }}</span>
+                </el-tooltip>
+                <a v-else-if="canEditAssignee" class="branch-empty" @click="openAssignee(row)">设置负责人</a>
                 <span v-else class="text-placeholder">—</span>
               </template>
 
@@ -1322,6 +1398,40 @@ watch(
       @done="onSyncDone"
     />
 
+    <!-- 开发中心「指定负责人」：选 PingCode 成员，留空保存 = 清除负责人 -->
+    <el-dialog v-model="assigneeDialogVisible" title="指定负责人" width="460px" append-to-body>
+      <div class="plan-form">
+        <div class="plan-form__row">
+          <span class="plan-form__label">需求</span>
+          <span class="plan-form__val">{{ assigneeRow?.reqNo }} {{ assigneeRow?.title }}</span>
+        </div>
+        <div class="plan-form__row">
+          <span class="plan-form__label">负责人</span>
+          <el-select
+            v-model="assigneeValue"
+            filterable
+            clearable
+            placeholder="选择负责人（清空 = 不指定）"
+            style="width: 260px"
+          >
+            <el-option
+              v-if="assigneeExtra"
+              :label="assigneeExtra.name + '（当前）'"
+              :value="'local:' + assigneeExtra.name"
+            />
+            <el-option v-for="m in assigneeOptions" :key="m.id" :label="m.name" :value="m.id" />
+          </el-select>
+        </div>
+        <div class="plan-form__tip">
+          留空保存 = 清除负责人；已同步 PingCode 的需求，这里只改平台记录，工作项上的负责人需到 PingCode 调整。
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="assigneeDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="assigneeSaving" @click="onAssigneeSubmit">保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 需求池「加入排期」：只选预计上线时间，保存即移入任务池 -->
     <el-dialog v-model="planDialogVisible" title="加入排期" width="480px" append-to-body>
       <div class="plan-form">
@@ -1353,6 +1463,16 @@ watch(
 </template>
 
 <style scoped>
+/* 负责人：可点修改的单元格（悬停变主色 + 下划线，提示可点） */
+.assignee-edit {
+  cursor: pointer;
+}
+
+.assignee-edit:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+
 /* 开发分支：空值时的「设置分支」入口 + 筛选下拉的条数 */
 .branch-empty {
   font-size: 12px;

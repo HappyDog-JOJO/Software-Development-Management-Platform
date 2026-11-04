@@ -340,6 +340,8 @@ CREATE TABLE IF NOT EXISTS `dev_request` (
   `design_doc` TEXT COMMENT '设计说明',
   `design_url` VARCHAR(500) DEFAULT NULL COMMENT '设计文档链接（网址）',
   `branch` VARCHAR(100) DEFAULT NULL COMMENT '开发分支',
+  `assignee_id` VARCHAR(64) DEFAULT NULL COMMENT 'PingCode 负责人 ID（列表「负责人」列，可在开发中心行内修改）',
+  `assignee_name` VARCHAR(60) DEFAULT NULL COMMENT 'PingCode 负责人姓名（「我的任务」按姓名匹配当前登录人）',
   `dev_leader_id` INT UNSIGNED DEFAULT NULL COMMENT '负责人ID（开发工程师或管理员）',
   `dev_leader_name` VARCHAR(60) DEFAULT NULL COMMENT '负责人姓名',
   `designed_at` DATETIME DEFAULT NULL COMMENT '设计完成时间（进入开发中心）',

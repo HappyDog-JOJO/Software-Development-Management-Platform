@@ -128,7 +128,7 @@ $routes = [
     'devreqs/schedule' => [['GET'], 'devreqs.php', 'qly_api_devreqs_schedule'],
     'devreqs/schedule-candidates' => [['GET'], 'devreqs.php', 'qly_api_devreqs_schedule_candidates'],
     'devreqs/schedule-set' => [['POST'], 'devreqs.php', 'qly_api_devreqs_schedule_set'],
-  'devreqs/insert-task' => [['POST'], 'devreqs.php', 'qly_api_devreqs_insert_task'],
+    'devreqs/insert-task' => [['POST'], 'devreqs.php', 'qly_api_devreqs_insert_task'],
     'devreqs/develop' => [['POST'], 'devreqs.php', 'qly_api_devreqs_develop'],
     'devreqs/battle-publish' => [['POST'], 'devreqs.php', 'qly_api_devreqs_battle_publish'],
     'devreqs/withdraw' => [['POST'], 'devreqs.php', 'qly_api_devreqs_withdraw'],
@@ -136,6 +136,8 @@ $routes = [
     'devreqs/comment' => [['POST'], 'devreqs.php', 'qly_api_devreqs_comment'],
     'devreqs/branches' => [['GET'], 'devreqs.php', 'qly_api_devreqs_branches'],
     'devreqs/branch' => [['POST'], 'devreqs.php', 'qly_api_devreqs_branch'],
+    // 开发中心：行内指定负责人（产品经理 / 管理员）
+    'devreqs/assignee' => [['POST'], 'devreqs.php', 'qly_api_devreqs_assignee'],
     'devreqs/sync-task' => [['POST'], 'devreqs.php', 'qly_api_devreqs_sync_task'],
     'devreqs/pingcode-options' => [['GET'], 'devreqs.php', 'qly_api_devreqs_pingcode_options'],
     'devreqs/pingcode-tags' => [['GET'], 'devreqs.php', 'qly_api_devreqs_pingcode_tags'],
