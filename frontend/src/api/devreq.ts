@@ -151,6 +151,11 @@ export interface PingcodeSyncFields {
   tags?: string[]
   /** 开发分支：写入需求 dev_request.branch，并作为标签挂到 PingCode 工作项 */
   branch?: string
+  /**
+   * 分支是否在同步弹窗里被改过：
+   * true = 以本次同步填写的值为准反写需求（留空即清除）；false/缺省 = 只在填了值时才写入。
+   */
+  branchTouched?: boolean
   /** 问题同步专用：auto=按 BUG 排班顺位（默认），manual=手动指定负责人（不推进顺位） */
   rosterMode?: 'auto' | 'manual'
 }

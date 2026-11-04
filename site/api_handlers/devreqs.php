@@ -1542,6 +1542,8 @@ function qly_api_devreqs_sync_task(): void
     })) : [];
     // 开发分支（平台自维护字段）：同步时一并落库；填了会作为标签挂到工作项
     $fBranch = trim((string) ($fields['branch'] ?? ''));
+    // 弹窗里是否改过分支：改过则以本次填写的值为准反写需求（留空 = 清除）
+    $fBranchTouched = !empty($fields['branchTouched']);
     $startTs = $fStart !== '' ? (int) strtotime($fStart . ' 00:00:00') : 0;
     $dueTs = $fDue !== '' ? (int) strtotime($fDue . ' 23:59:59') : 0;
 
@@ -1594,6 +1596,8 @@ function qly_api_devreqs_sync_task(): void
             $skipCount++;
             continue;
         }
+        // 改前的开发分支（用于写字段级变更记录）
+        $beforeBranch = trim((string) ($row['branch'] ?? ''));
         // 标题：单条且弹窗填写时用弹窗值，否则用需求标题
         $title = ($single && $fTitle !== '') ? $fTitle : (string) $row['title'];
         // 描述：单条且弹窗填写时用弹窗值，否则用「需求描述 + 来源信息」
@@ -1650,12 +1654,30 @@ function qly_api_devreqs_sync_task(): void
             'assignee_name' => $fAssigneeName !== '' ? $fAssigneeName : null,
             'updated_at' => $now,
         ];
-        // 弹窗填了分支才写入，避免批量同步把各需求已维护的分支覆盖成空
-        if ($fBranch !== '') {
-            $syncUpdate['branch'] = $fBranch;
+        // 分支写回规则（以本次同步填写的为准）：
+        //   弹窗里改过 → 直接以填写的值覆盖需求（留空 = 清除分支）
+        //   没改过   → 只在填了值且与库里不同时写入，避免批量同步把各需求已维护的分支覆盖成空
+        $branchChanged = false;
+        if ($fBranchTouched ? ($beforeBranch !== $fBranch) : ($fBranch !== '' && $beforeBranch !== $fBranch)) {
+            $syncUpdate['branch'] = $fBranch !== '' ? $fBranch : null;
+            $branchChanged = true;
         }
         qly_update('dev_request', $tid, $syncUpdate);
-        qly_log($user, '需求开发', (string) $row['req_no'], '同步到 PingCode：' . $title . ($taskNo !== '' ? '（' . $taskNo . '）' : '') . ($fBranch !== '' ? '，开发分支：' . $fBranch : ''));
+        if ($branchChanged) {
+            qly_devreq_save_change($user, $tid, [[
+                'field' => 'branch',
+                'label' => '开发分支',
+                'before' => $beforeBranch,
+                'after' => $fBranch,
+            ]]);
+        }
+        $branchLog = '';
+        if ($branchChanged) {
+            $branchLog = '，开发分支：' . ($beforeBranch !== '' ? $beforeBranch : '空') . ' → ' . ($fBranch !== '' ? $fBranch : '空');
+        } elseif ($fBranch !== '') {
+            $branchLog = '，开发分支：' . $fBranch;
+        }
+        qly_log($user, '需求开发', (string) $row['req_no'], '同步到 PingCode：' . $title . ($taskNo !== '' ? '（' . $taskNo . '）' : '') . $branchLog);
         $okCount++;
     }
     if ($okCount === 0) {

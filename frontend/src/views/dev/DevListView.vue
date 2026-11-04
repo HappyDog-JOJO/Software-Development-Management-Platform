@@ -413,6 +413,12 @@ const syncDefaultBranch = computed(() => {
   return list.every((r) => (r.branch ?? '').trim() === first) ? first : ''
 })
 
+/** 勾选的需求里是否同时存在不同的开发分支（弹窗据此提示「留空则各自保持原分支」） */
+const syncBranchMixed = computed(() => {
+  const set = new Set(syncableSelected.value.map((r) => (r.branch ?? '').trim()))
+  return set.size > 1
+})
+
 function onSyncDone(): void {
   selectedRows.value = []
   void load()
@@ -1310,6 +1316,7 @@ watch(
       v-model="syncDialogVisible"
       :ids="syncableSelected.map((r) => r.id)"
       :default-branch="syncDefaultBranch"
+      :branch-mixed="syncBranchMixed"
       @done="onSyncDone"
     />
 
