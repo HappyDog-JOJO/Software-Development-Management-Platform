@@ -35,6 +35,8 @@ const loading = ref(false)
 const detail = ref<DevRequestDetail | null>(null)
 /** 上一条 / 下一条（跟随「从哪个列表进来」的顺序） */
 const neighbors = ref<DevNeighbors | null>(null)
+/** 已算过上下条的需求 id：详情内操作（评审、排期、认领…）会刷新详情，但不重算上下条 */
+const neighborsForId = ref(0)
 
 /** 列表口径：URL query 里带的筛选/排序参数（由列表页跳转时写入） */
 const listScope = computed<Record<string, string>>(() => {
@@ -83,11 +85,17 @@ async function load(): Promise<void> {
   loading.value = true
   try {
     detail.value = await getDevRequest(reqId.value)
-    // 相邻需求：失败不影响详情（静默）
-    neighbors.value = await fetchDevRequestNeighbors(reqId.value, listScope.value).catch(() => null)
+    // 相邻需求：只在「进入详情 / 点了上一条下一条」时按列表口径算一次。
+    // 需求在详情里被评审、排期、认领、撤回后状态会变，若跟着重算，
+    // 上下条就会跳出进来时的那个列表——那不是用户要的。
+    if (neighborsForId.value !== reqId.value) {
+      neighbors.value = await fetchDevRequestNeighbors(reqId.value, listScope.value).catch(() => null)
+      neighborsForId.value = reqId.value
+    }
   } catch {
     detail.value = null
     neighbors.value = null
+    neighborsForId.value = 0
   } finally {
     loading.value = false
   }
@@ -278,7 +286,7 @@ watch(reqId, load)
           </el-button>
         </el-tooltip>
       </el-button-group>
-      <span v-if="neighbors" class="neighbor-group__pos">第 {{ neighbors.index }} / {{ neighbors.total }} 条</span>
+      <span v-if="neighbors && neighbors.index > 0" class="neighbor-group__pos">第 {{ neighbors.index }} / {{ neighbors.total }} 条</span>
 
       <el-button @click="goBack">返回列表</el-button>
       <DevRequestActions v-if="detail" :req="detail" @refresh="load" />

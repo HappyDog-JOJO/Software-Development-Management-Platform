@@ -315,9 +315,29 @@ function qly_api_devreqs_neighbors(): void
         $filterParams = [':auto_st' => $statusFilter];
     }
 
+    // 页面级口径：排期池列表自带「已排期 + 需求池/开发中心 + 上线时间区间」三层约束，
+    // 这些不在通用筛选里，由列表页用 scope=schedule 传进来，否则上下条会跑到排期池以外去。
+    $listScopeKind = (string) qly_input('scope', '');
+    $planRangeParams = [];
+    if ($listScopeKind === 'schedule') {
+        $filterWhere .= " AND i.plan_release_date IS NOT NULL AND i.status IN ('需求池', '开发中心')";
+        $planStart = qly_plan_bound('planStart');
+        $planEnd = qly_plan_bound('planEnd');
+        if ($planStart !== '' || $planEnd !== '') {
+            $filterWhere .= ' AND i.plan_release_date BETWEEN :nb_plan_start AND :nb_plan_end';
+            $planRangeParams = [
+                ':nb_plan_start' => $planStart !== '' ? $planStart : '1970-01-01',
+                ':nb_plan_end' => $planEnd !== '' ? $planEnd : '2999-12-31',
+            ];
+        }
+    }
+
     // 排序规则与列表保持同一套（列表改了这里要跟着改）
     $sortField = (string) qly_input('sortField', 'createdAt');
-    if ($sortField === 'priority') {
+    if ($listScopeKind === 'schedule') {
+        $dir = strtoupper((string) qly_input('sortOrder', 'ASC')) === 'DESC' ? 'DESC' : 'ASC';
+        $orderBy = 'i.plan_release_date ' . $dir . ", FIELD(i.priority, '紧急', '高', '中', '低') ASC, i.id ASC";
+    } elseif ($sortField === 'priority') {
         $orderBy = "FIELD(i.priority, '紧急', '高', '中', '低') ASC, i.id ASC";
     } elseif ($sortField === 'releasedAt') {
         $dir = strtoupper((string) qly_input('sortOrder', 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
@@ -340,7 +360,7 @@ function qly_api_devreqs_neighbors(): void
         'SELECT i.id, i.req_no, i.title, i.status FROM `dev_request` i'
         . ' WHERE 1=1' . $filterWhere . $scopeWhere
         . ' ORDER BY ' . $orderBy . ' LIMIT 5000',
-        array_merge($filterParams, $scopeParams)
+        array_merge($filterParams, $planRangeParams, $scopeParams)
     );
     $pos = false;
     foreach ($rows as $i => $r) {
@@ -350,8 +370,10 @@ function qly_api_devreqs_neighbors(): void
         }
     }
 
-    // 2) 兜底：当前需求不在筛选结果里（直接打开链接 / 状态刚变）→ 用同状态集合
-    if ($pos === false) {
+    // 2) 兜底：只给「没有列表口径」的入口用（直接打开链接 / 站内通知）→ 按当前需求所处环节翻。
+    //    从列表进来的若当前需求已不在该列表（如刚评审通过、刚排期、刚撤回），不能再切成
+    //    「同状态集合」——那会让上一条/下一条跟着这条需求的变动跑出原列表；此时宁可置灰。
+    if ($pos === false && !$fromList) {
         $rows = qly_all(
             'SELECT i.id, i.req_no, i.title, i.status FROM `dev_request` i'
             . ' WHERE i.status = :fb_st' . $scopeWhere

@@ -261,7 +261,9 @@ function onSelectionChange(list: DevRequest[]): void {
 function goDetail(row: DevRequest): void {
   // 带上列表口径（筛选 + 上线时间区间 + 页码）与新页面路径：
   // 详情页「返回列表」回退后，本页从 URL 还原，不会被重置成默认的「本月」
-  const query: Record<string, string> = { from: 'list', listPath: route.path }
+  // scope=schedule：告诉详情页的上下条「这是个只有已排期需求的列表」，
+  // 列表的页面级约束（已排期 + 需求池/开发中心 + 上线时间区间）不在通用筛选里
+  const query: Record<string, string> = { from: 'list', listPath: route.path, scope: 'schedule' }
   for (const [k, v] of Object.entries(buildQuery())) {
     if (v !== undefined && v !== null && v !== '') {
       query[k] = String(v)
