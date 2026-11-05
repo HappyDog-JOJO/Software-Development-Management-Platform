@@ -180,7 +180,39 @@ async function onDelete(): Promise<void> {
   )
   await deleteIssue(detail.value.id)
   ElMessage.success('问题已删除')
-  await router.replace('/issues')
+  // 删除后回列表：带上原筛选与页码，避免筛选被重置
+  await router.replace({ path: '/issues', query: listScopeQuery() })
+}
+
+/** 列表口径：详情 URL 上带的筛选/分页参数（列表跳转时写入），返回列表时原样带回 */
+function listScopeQuery(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    if (typeof v === 'string' && v !== '' && k !== 'listPath') {
+      out[k] = v
+    }
+  }
+  return out
+}
+
+/**
+ * 返回列表：从列表进来的，直接把口径带回列表地址。
+ * 不能只靠 router.back()：历史里存的是「点开前的列表地址」，本就没有参数，
+ * 回退等于回到一个空筛选的列表；带上 query 跳回去，列表才能还原筛选与页码。
+ */
+function goBack(): void {
+  const listPath = typeof route.query.listPath === 'string' ? route.query.listPath : ''
+  if (route.query.from === 'list' && listPath) {
+    void router.push({ path: listPath, query: listScopeQuery() })
+    return
+  }
+  // 非列表进入（如消息通知 / 新标签页直接打开详情）
+  const state = window.history.state as { back?: string | null } | null
+  if (state?.back) {
+    router.back()
+    return
+  }
+  void router.replace({ path: listPath || '/issues', query: listScopeQuery() })
 }
 
 /** 附件点击：图片在当前页面弹窗预览（同组图片可左右切换）；其他文档强制下载（不允许在线查看） */
@@ -206,7 +238,7 @@ watch(issueId, (val, old) => {
 <template>
   <div class="page">
     <div class="page__actions page__actions--toolbar">
-      <el-button @click="router.back()">返回列表</el-button>
+      <el-button @click="goBack">返回列表</el-button>
       <el-button v-if="canOperate && detail" type="primary" @click="openHandle">
         {{ ['待处理', '未处理', '已驳回'].includes(detail.status) ? '处理该问题' : '追加处理' }}
       </el-button>

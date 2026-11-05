@@ -93,12 +93,46 @@ async function load(): Promise<void> {
   }
 }
 
-/** 跳到上一条 / 下一条（同一状态内的相邻需求） */
+/**
+ * 跳到上一条 / 下一条（同一状态内的相邻需求）。
+ * 用 replace 而非 push：详情之间来回翻不加深历史，「返回列表」一步就能回到原列表。
+ */
 function goNeighbor(target: 'prev' | 'next'): void {
   const hit = neighbors.value?.[target]
   if (!hit) return
   // 保留列表口径，翻页后仍在同一个列表里
-  void router.push({ path: '/dev/reqs/' + hit.id, query: listScope.value })
+  void router.replace({ path: '/dev/reqs/' + hit.id, query: listScope.value })
+}
+
+/** 列表口径（去掉 listPath：那是本页用的，不该带回列表地址） */
+function listQueryForList(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(listScope.value)) {
+    if (k !== 'listPath') {
+      out[k] = v
+    }
+  }
+  return out
+}
+
+/**
+ * 返回列表：从列表进来的，直接把口径带回列表地址。
+ * 不能只靠 router.back()：历史里存的是「点开前的列表地址」，本就没有参数，
+ * 回退等于回到一个空筛选的列表；带上 query 跳回去，列表才能还原筛选与页码。
+ */
+function goBack(): void {
+  const listPath = typeof route.query.listPath === 'string' ? route.query.listPath : ''
+  if (route.query.from === 'list' && listPath) {
+    void router.push({ path: listPath, query: listQueryForList() })
+    return
+  }
+  // 非列表进入（如消息通知 / 新标签页直接打开详情）
+  const state = window.history.state as { back?: string | null } | null
+  if (state?.back) {
+    router.back()
+    return
+  }
+  void router.replace({ path: listPath || '/dev/mine', query: listQueryForList() })
 }
 
 /* —— 附件按场景分组 —— */
@@ -246,7 +280,7 @@ watch(reqId, load)
       </el-button-group>
       <span v-if="neighbors" class="neighbor-group__pos">第 {{ neighbors.index }} / {{ neighbors.total }} 条</span>
 
-      <el-button @click="router.back()">返回列表</el-button>
+      <el-button @click="goBack">返回列表</el-button>
       <DevRequestActions v-if="detail" :req="detail" @refresh="load" />
     </div>
 

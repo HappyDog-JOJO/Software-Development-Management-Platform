@@ -32,6 +32,7 @@ import PingcodeSyncDialog from '@/components/PingcodeSyncDialog.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import ColumnConfig from '@/components/ColumnConfig.vue'
 import { fileStamp, fmtDate, fmtDateTime } from '@/utils/format'
+import { isFromList, queryNumber, queryString, type RouteQuery } from '@/utils/listQuery'
 import { useColumnWidths } from '@/composables/useColumnWidths'
 import { useColumnConfig } from '@/composables/useColumnConfig'
 import type { DevPriority, DevQuery, DevRequest, DevStatus } from '@/types'
@@ -838,18 +839,21 @@ function onSortChange(payload: { prop: string; order: string | null }): void {
 }
 
 /**
- * 打开详情：把当前列表的筛选与排序一并带进 URL，
- * 详情页的「上一条 / 下一条」据此在「同一个列表」里翻页。
+ * 打开详情：把当前列表的筛选、排序、页码一并带进 URL。
+ * - 详情页的「上一条 / 下一条」据此在「同一个列表」里翻页
+ * - 「返回列表」回退后，本页再从 URL 还原，筛选与页码不会被重置
  */
 function goDetail(row: DevRequest): void {
   // from=list：告诉详情页「这是从列表进来的」，口径以列表为准（哪怕列表没有任何筛选）
-  const query: Record<string, string> = { from: 'list' }
+  const query: Record<string, string> = { from: 'list', listPath: route.path }
   const built = buildQuery() as Record<string, unknown>
   for (const [k, v] of Object.entries(built)) {
     if (v !== undefined && v !== null && v !== '') {
       query[k] = String(v)
     }
   }
+  query.page = String(page.value)
+  query.pageSize = String(pageSize.value)
   void router.push({ path: `/dev/reqs/${row.id}`, query })
 }
 
@@ -951,8 +955,55 @@ function registerColumns(): void {
   colcfg.register(isTaskPool.value ? cols.filter((c) => c.key !== 'submitterDepartmentName') : cols)
 }
 
+/**
+ * 从 URL query 还原列表状态（仅 from=list 生效，即「从详情返回」）。
+ * 还原项：筛选条件、排序、页码 / 每页条数，以及三处记忆开关
+ * （我的需求页的查看范围、开发中心的我的任务/全部任务、评审池的隐藏待定）。
+ */
+function hydrateFromQuery(q: RouteQuery): boolean {
+  if (!isFromList(q)) {
+    return false
+  }
+  const s = (k: string): string => queryString(q, k)
+  const n = (k: string): number | undefined => queryNumber(q, k)
+
+  filters.keyword = s('keyword')
+  filters.submitter = s('submitter')
+  filters.priority = (s('priority') as DevPriority | '') || ''
+  filters.status = (s('status') as DevStatus | '任务池' | '') || ''
+  filters.moduleId = n('moduleId')
+  filters.assigneeId = s('assigneeId')
+  filters.branch = s('branch')
+  filters.releasedStart = s('releasedStart')
+  filters.releasedEnd = s('releasedEnd')
+
+  const sf = s('sortField')
+  if (sf === 'priority' || sf === 'releasedAt' || sf === 'planReleaseDate' || sf === 'createdAt') {
+    sortField.value = sf
+  }
+  if (s('sortOrder') === 'ASC' || s('sortOrder') === 'DESC') {
+    sortOrder.value = s('sortOrder') as 'ASC' | 'DESC'
+  }
+  if (showBattleScope.value) {
+    battleScope.value = s('assigneeSelf') === '1' ? 'mine' : 'all'
+    localStorage.setItem(BATTLE_SCOPE_KEY, battleScope.value)
+  }
+  if (showHidePending.value) {
+    hidePending.value = s('hidePending') === '1'
+    localStorage.setItem(HIDE_PENDING_KEY, hidePending.value ? '1' : '0')
+  }
+  if (showScopeSwitch.value) {
+    adminView.value = s('mine') === '1' ? 'mine' : 'all'
+    localStorage.setItem(ADMIN_VIEW_KEY, adminView.value)
+  }
+  page.value = n('page') ?? 1
+  pageSize.value = n('pageSize') ?? pageSize.value
+  return true
+}
+
 onMounted(() => {
   registerColumns()
+  hydrateFromQuery(route.query)
   void dict.load()
   void load()
 })

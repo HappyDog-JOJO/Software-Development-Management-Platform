@@ -20,6 +20,7 @@ import { deleteIssue, fetchHandlers, updateIssueStatus, type HandlerOption } fro
 import { canDevReq, canExport, canHandle, isAdmin as isAdminRole } from '@/constants/user'
 import { ISSUE_QUICK_RANGES, STATUS_OPTIONS } from '@/constants/issue'
 import { fileStamp, fmtDateTime, quickRange } from '@/utils/format'
+import { isFromList, queryNumber, queryString, toRouteQuery, type RouteQuery } from '@/utils/listQuery'
 import IssueStatusTag from '@/components/IssueStatusTag.vue'
 import ValueTag from '@/components/ValueTag.vue'
 import HandleDialog from '@/components/HandleDialog.vue'
@@ -209,8 +210,70 @@ function onSortChange(payload: { prop: string; order: string | null }): void {
   filters.sortOrder = payload.order === 'ascending' ? 'ASC' : 'DESC'
   void load()
 }
+/** 当前列表口径（筛选 / 排序 / 页码 / 每页条数），供详情页回退后还原 */
+function listQuery(): Record<string, string> {
+  return toRouteQuery({
+    from: 'list',
+    listPath: route.path,
+    ...filters,
+    page: store.page,
+    pageSize: store.pageSize,
+  })
+}
+
 function goDetail(row: Issue): void {
-  void router.push(`/issues/${row.id}`)
+  // 带上列表口径：详情页「返回列表」回退后，筛选与页码不会被重置
+  void router.push({ path: `/issues/${row.id}`, query: listQuery() })
+}
+
+/** 由日期区间反推快捷按钮高亮（回退后仍显示「今日 / 近 7 天 / 本月」） */
+function detectQuickRange(dateStart: string, dateEnd: string): '' | 'today' | 'week' | 'month' | 'custom' {
+  if (!dateStart && !dateEnd) {
+    return ''
+  }
+  for (const key of ['today', 'week', 'month'] as const) {
+    const r = quickRange(key)
+    if (r.dateStart === dateStart && r.dateEnd === dateEnd) {
+      return key
+    }
+  }
+  return 'custom'
+}
+
+/**
+ * 从 URL query 还原列表状态。
+ * - from=list（从详情回退）：完整还原筛选、排序、页码与每页条数；
+ * - 其它来源（报表等跳转）：只带入 query 里确实给出的字段。
+ */
+function hydrateFromQuery(q: RouteQuery): void {
+  const full = isFromList(q)
+  const s = (k: string): string => queryString(q, k)
+  const n = (k: string): number | undefined => queryNumber(q, k)
+  const has = (k: string): boolean => s(k) !== ''
+
+  if (full || has('dateStart')) filters.dateStart = s('dateStart')
+  if (full || has('dateEnd')) filters.dateEnd = s('dateEnd')
+  if (full || has('submitter')) filters.submitter = s('submitter')
+  if (full || has('departmentId')) filters.departmentId = n('departmentId')
+  if (full || has('moduleId')) filters.moduleId = n('moduleId')
+  if (full || has('categoryId')) filters.categoryId = n('categoryId')
+  if (full || has('status')) filters.status = s('status')
+  if (full || has('valueId')) filters.valueId = n('valueId')
+  if (full || has('handler')) filters.handler = s('handler')
+  if (full || has('keyword')) filters.keyword = s('keyword')
+  if (full || has('sortField')) filters.sortField = s('sortField') === 'handledAt' ? 'handledAt' : 'createdAt'
+  if (full || has('sortOrder')) filters.sortOrder = s('sortOrder') === 'ASC' ? 'ASC' : 'DESC'
+  quickRangeValue.value = detectQuickRange(filters.dateStart ?? '', filters.dateEnd ?? '')
+
+  // 先同步给 store（store 在筛选变化时会把页码重置为 1），再落页码，避免刚还原的页码被冲掉
+  store.setFilters({
+    ...filters,
+    departmentId: deptLocked.value ? undefined : filters.departmentId,
+  })
+  if (full) {
+    store.page = n('page') ?? 1
+    store.pageSize = n('pageSize') ?? store.pageSize
+  }
 }
 
 function openHandle(row: Issue): void {
@@ -352,44 +415,18 @@ onMounted(async () => {
     { key: 'pingcodeTask', label: 'PingCode' },
     { key: '操作', label: '操作', fixed: true },
   ])
+  // 还原列表口径（从详情返回 / 报表跳转）：必须在首次加载前完成
+  hydrateFromQuery(route.query)
   await Promise.all([dict.load(), deptStore.load(), loadHandlers(), load()])
 })
 
+// 同页换口径（报表等跳转）：query 变了同步一次并重新加载；从详情返回是组件重建，走 onMounted 的还原
 watch(
   () => route.query,
-  () => {
-    // 支持从报表/建议跳转带入筛选（如 moduleId、submitter、status、departmentId）
-    const q = route.query
-    let touched = false
-    if (q.moduleId) {
-      filters.moduleId = Number(q.moduleId)
-      touched = true
-    }
-    if (q.categoryId) {
-      filters.categoryId = Number(q.categoryId)
-      touched = true
-    }
-    if (q.submitter) {
-      filters.submitter = String(q.submitter)
-      touched = true
-    }
-    if (q.status) {
-      filters.status = String(q.status)
-      touched = true
-    }
-    if (q.departmentId) {
-      filters.departmentId = Number(q.departmentId)
-      touched = true
-    }
-    if (q.handler) {
-      filters.handler = String(q.handler)
-      touched = true
-    }
-    if (touched) {
-      void load()
-    }
+  (q) => {
+    hydrateFromQuery(q)
+    void load()
   },
-  { immediate: true },
 )
 </script>
 

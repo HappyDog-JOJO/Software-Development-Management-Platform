@@ -10,7 +10,7 @@
  * - 已上线的需求自动移出排期（改由「发布上线」页承接）
  */
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   developDevRequest,
@@ -29,9 +29,11 @@ import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import { useColumnConfig } from '@/composables/useColumnConfig'
 import { useColumnWidths } from '@/composables/useColumnWidths'
 import { fmtDate } from '@/utils/format'
+import { isFromList, queryNumber, queryString, type RouteQuery } from '@/utils/listQuery'
 import type { DevPriority, DevRequest } from '@/types'
 
 const router = useRouter()
+const route = useRoute()
 const dict = useDictStore()
 const auth = useAuthStore()
 
@@ -257,7 +259,33 @@ function onSelectionChange(list: DevRequest[]): void {
 }
 
 function goDetail(row: DevRequest): void {
-  void router.push('/dev/reqs/' + row.id)
+  // 带上列表口径（筛选 + 上线时间区间 + 页码）与新页面路径：
+  // 详情页「返回列表」回退后，本页从 URL 还原，不会被重置成默认的「本月」
+  const query: Record<string, string> = { from: 'list', listPath: route.path }
+  for (const [k, v] of Object.entries(buildQuery())) {
+    if (v !== undefined && v !== null && v !== '') {
+      query[k] = String(v)
+    }
+  }
+  void router.push({ path: '/dev/reqs/' + row.id, query })
+}
+
+/** 从 URL query 还原列表状态（仅 from=list，即从详情返回时生效） */
+function hydrateFromQuery(q: RouteQuery): void {
+  if (!isFromList(q)) {
+    return
+  }
+  filters.keyword = queryString(q, 'keyword')
+  filters.priority = (queryString(q, 'priority') as DevPriority | '') || ''
+  filters.status = queryString(q, 'status')
+  filters.moduleId = queryNumber(q, 'moduleId') ?? ''
+  const ps = queryString(q, 'planStart')
+  const pe = queryString(q, 'planEnd')
+  upRange.value = ps && pe ? ([ps, pe] as [string, string]) : null
+  quickRange.value = detectQuick(upRange.value)
+  sortOrder.value = queryString(q, 'sortOrder') === 'DESC' ? 'DESC' : 'ASC'
+  page.value = queryNumber(q, 'page') ?? 1
+  pageSize.value = queryNumber(q, 'pageSize') ?? pageSize.value
 }
 
 function isOverdue(row: DevRequest): boolean {
@@ -541,6 +569,7 @@ const selectedCount = computed(() => selectedIds.value.length)
 
 onMounted(() => {
   registerColumns()
+  hydrateFromQuery(route.query)
   void load()
 })
 </script>
