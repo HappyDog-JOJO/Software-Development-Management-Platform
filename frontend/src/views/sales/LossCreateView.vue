@@ -150,10 +150,28 @@ async function onSubmit(): Promise<void> {
       lossStore.highlightId = res.id
       ElMessage.success('已保存，输单已登记')
     }
-    await router.push('/sales/loss')
+    // 从列表点进编辑的：带原口径回列表，筛选与页码不被重置；
+    // 直接从菜单进来登记的：维持原行为回列表首页
+    const listPath = typeof route.query.listPath === 'string' ? route.query.listPath : ''
+    if (route.query.from === 'list' && listPath) {
+      await router.push({ path: listPath, query: listScopeQuery() })
+    } else {
+      await router.push('/sales/loss')
+    }
   } finally {
     submitting.value = false
   }
+}
+
+/** 列表口径：编辑 URL 上带的筛选/分页参数（列表跳转时写入），返回列表时原样带回（剥掉 listPath 与 id） */
+function listScopeQuery(): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(route.query)) {
+    if (typeof v === 'string' && v !== '' && k !== 'listPath' && k !== 'id') {
+      out[k] = v
+    }
+  }
+  return out
 }
 
 function onCancel(): void {

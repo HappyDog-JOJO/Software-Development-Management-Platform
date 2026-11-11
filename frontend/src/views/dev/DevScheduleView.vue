@@ -9,7 +9,7 @@
  *   （分支是平台自维护字段，同步 PingCode 时会默认带出并挂成工作项标签）
  * - 已上线的需求自动移出排期（改由「发布上线」页承接）
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -28,14 +28,18 @@ import ColumnConfig from '@/components/ColumnConfig.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import { useColumnConfig } from '@/composables/useColumnConfig'
 import { useColumnWidths } from '@/composables/useColumnWidths'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 import { fmtDate } from '@/utils/format'
-import { isFromList, queryNumber, queryString, type RouteQuery } from '@/utils/listQuery'
+import { hasAnyQueryKey, isFromList, queryNumber, queryString, type RouteQuery } from '@/utils/listQuery'
 import type { DevPriority, DevRequest } from '@/types'
 
 const router = useRouter()
 const route = useRoute()
 const dict = useDictStore()
 const auth = useAuthStore()
+
+/** URL 即状态：把筛选/页码同步进本页地址，浏览器「返回」落回带状态的地址 */
+const { syncListQuery, isSelfSync } = useListQuerySync()
 
 /** 可「开发」（认领开发，进入开发中心）：开发工程师 / 管理员 */
 const canDevelop = computed(() => canDevReq(auth.roles))
@@ -221,6 +225,9 @@ async function load(): Promise<void> {
     const res = await fetchSchedule(buildQuery())
     rows.value = res.items
     total.value = res.total
+    // 口径同步进本页 URL（第 1 页不写 page，保持地址干净）；
+    // 浏览器「返回」/F5 都落在这个地址上，挂载时 hydrate 即原样还原
+    syncListQuery({ ...buildQuery(), page: page.value > 1 ? page.value : undefined })
   } finally {
     loading.value = false
   }
@@ -272,22 +279,28 @@ function goDetail(row: DevRequest): void {
   void router.push({ path: '/dev/reqs/' + row.id, query })
 }
 
-/** 从 URL query 还原列表状态（仅 from=list，即从详情返回时生效） */
+/**
+ * 从 URL query 还原列表状态。
+ * - from=list（详情「返回列表」）：完整还原；
+ * - 其余来源（本页 syncListQuery 回写后浏览器「返回」/ F5）：按参数逐项还原。
+ * 上线时间区间是「权威字段」：URL 带 planStart/planEnd 即该区间，不带即「不限时间」
+ * （默认「本月」只在完全干净的地址上生效，由挂载守卫与 watch 的干净重置保证）。
+ */
 function hydrateFromQuery(q: RouteQuery): void {
-  if (!isFromList(q)) {
-    return
-  }
-  filters.keyword = queryString(q, 'keyword')
-  filters.priority = (queryString(q, 'priority') as DevPriority | '') || ''
-  filters.status = queryString(q, 'status')
-  filters.moduleId = queryNumber(q, 'moduleId') ?? ''
+  const full = isFromList(q)
+  const has = (k: string): boolean => queryString(q, k) !== ''
+
+  if (full || has('keyword')) filters.keyword = queryString(q, 'keyword')
+  if (full || has('priority')) filters.priority = (queryString(q, 'priority') as DevPriority | '') || ''
+  if (full || has('status')) filters.status = queryString(q, 'status')
+  if (full || has('moduleId')) filters.moduleId = queryNumber(q, 'moduleId') ?? ''
   const ps = queryString(q, 'planStart')
   const pe = queryString(q, 'planEnd')
   upRange.value = ps && pe ? ([ps, pe] as [string, string]) : null
   quickRange.value = detectQuick(upRange.value)
-  sortOrder.value = queryString(q, 'sortOrder') === 'DESC' ? 'DESC' : 'ASC'
-  page.value = queryNumber(q, 'page') ?? 1
-  pageSize.value = queryNumber(q, 'pageSize') ?? pageSize.value
+  if (full || has('sortOrder')) sortOrder.value = queryString(q, 'sortOrder') === 'DESC' ? 'DESC' : 'ASC'
+  if (full || has('page')) page.value = queryNumber(q, 'page') ?? 1
+  if (full || has('pageSize')) pageSize.value = queryNumber(q, 'pageSize') ?? pageSize.value
 }
 
 function isOverdue(row: DevRequest): boolean {
@@ -569,11 +582,37 @@ async function onInsertSubmit(): Promise<void> {
 
 const selectedCount = computed(() => selectedIds.value.length)
 
+/** 本页 URL 状态键（挂载守卫与 watch 判断「干净地址」用；与 syncListQuery 写入的字段一致） */
+const SCHEDULE_STATE_KEYS = [
+  'keyword', 'priority', 'status', 'moduleId', 'planStart', 'planEnd', 'sortOrder', 'page', 'pageSize',
+]
+
 onMounted(() => {
   registerColumns()
-  hydrateFromQuery(route.query)
+  // 干净地址（首次进入/菜单点击）不 hydrate：走挂载默认（本月 + 正序）；
+  // 带 from=list（详情返回）或带口径参数（浏览器返回/F5）才还原
+  if (isFromList(route.query) || hasAnyQueryKey(route.query, SCHEDULE_STATE_KEYS)) {
+    hydrateFromQuery(route.query)
+  }
   void load()
 })
+
+watch(
+  () => route.query,
+  (q) => {
+    // 本页 syncListQuery 自己 replace 的回声：状态已是最新，跳过避免重复加载
+    if (isSelfSync(q)) {
+      return
+    }
+    // 干净地址（侧边栏菜单重进本页）：回挂载默认（本月 + 正序），复用「清空筛选」逻辑
+    if (!isFromList(q) && !hasAnyQueryKey(q, SCHEDULE_STATE_KEYS)) {
+      onReset()
+      return
+    }
+    hydrateFromQuery(q)
+    void load()
+  },
+)
 </script>
 
 

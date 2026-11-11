@@ -20,7 +20,7 @@ import { deleteIssue, fetchHandlers, updateIssueStatus, type HandlerOption } fro
 import { canDevReq, canExport, canHandle, isAdmin as isAdminRole } from '@/constants/user'
 import { ISSUE_QUICK_RANGES, STATUS_OPTIONS } from '@/constants/issue'
 import { fileStamp, fmtDateTime, quickRange } from '@/utils/format'
-import { isFromList, queryNumber, queryString, toRouteQuery, type RouteQuery } from '@/utils/listQuery'
+import { hasAnyQueryKey, isFromList, queryNumber, queryString, toRouteQuery, type RouteQuery } from '@/utils/listQuery'
 import IssueStatusTag from '@/components/IssueStatusTag.vue'
 import ValueTag from '@/components/ValueTag.vue'
 import HandleDialog from '@/components/HandleDialog.vue'
@@ -30,6 +30,7 @@ import ColumnConfig from '@/components/ColumnConfig.vue'
 import type { Issue, IssueQuery } from '@/types'
 import { useColumnWidths } from '@/composables/useColumnWidths'
 import { useColumnConfig, type ColumnMeta } from '@/composables/useColumnConfig'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 表格列宽记忆（按当前用户隔离，拖动后自动记住） */
 const colw = useColumnWidths('issues-list')
@@ -91,6 +92,9 @@ const deptStore = useDeptStore()
 const store = useIssueStore()
 const router = useRouter()
 const route = useRoute()
+
+/** URL 即状态：把筛选/页码同步进本页地址，浏览器「返回」落回带状态的地址 */
+const { syncListQuery, isSelfSync } = useListQuerySync()
 
 const handleVisible = ref(false)
 const currentIssue = ref<Issue | null>(null)
@@ -160,6 +164,9 @@ async function load(): Promise<void> {
   if (store.highlightId) {
     store.highlightId = null
   }
+  // 口径同步进本页 URL（第 1 页不写 page，保持地址干净）；
+  // 浏览器「返回」/F5 都落在这个地址上，挂载时 hydrate 即原样还原
+  syncListQuery({ ...params, page: store.page > 1 ? store.page : undefined, pageSize: store.pageSize })
 }
 
 function onQuickRange(v: string | number | boolean | undefined): void {
@@ -273,6 +280,15 @@ function hydrateFromQuery(q: RouteQuery): void {
   if (full) {
     store.page = n('page') ?? 1
     store.pageSize = n('pageSize') ?? store.pageSize
+  } else {
+    // 浏览器「返回」落回的本页地址没有 from=list，但携带口径参数
+    // （本页 syncListQuery 写入的），页码与每页条数同样要还原
+    if (has('page')) {
+      store.page = n('page') ?? 1
+    }
+    if (has('pageSize')) {
+      store.pageSize = n('pageSize') ?? store.pageSize
+    }
   }
 }
 
@@ -420,10 +436,25 @@ onMounted(async () => {
   await Promise.all([dict.load(), deptStore.load(), loadHandlers(), load()])
 })
 
+/** 本页 URL 状态键（watch 判断「干净地址」用；与 syncListQuery 写入的字段一致） */
+const LIST_STATE_KEYS = [
+  'dateStart', 'dateEnd', 'submitter', 'departmentId', 'moduleId', 'categoryId',
+  'status', 'valueId', 'handler', 'keyword', 'sortField', 'sortOrder', 'page', 'pageSize',
+]
+
 // 同页换口径（报表等跳转）：query 变了同步一次并重新加载；从详情返回是组件重建，走 onMounted 的还原
 watch(
   () => route.query,
   (q) => {
+    // 本页 syncListQuery 自己 replace 的回声：状态已是最新，跳过避免重复加载
+    if (isSelfSync(q)) {
+      return
+    }
+    // 干净地址（侧边栏菜单重进本页）：重置筛选与页码，避免残留上一次的口径
+    if (!isFromList(q) && !hasAnyQueryKey(q, LIST_STATE_KEYS)) {
+      onReset()
+      return
+    }
     hydrateFromQuery(q)
     void load()
   },

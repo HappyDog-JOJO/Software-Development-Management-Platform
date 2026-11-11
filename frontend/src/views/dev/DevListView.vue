@@ -32,9 +32,10 @@ import PingcodeSyncDialog from '@/components/PingcodeSyncDialog.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import ColumnConfig from '@/components/ColumnConfig.vue'
 import { fileStamp, fmtDate, fmtDateTime } from '@/utils/format'
-import { isFromList, queryNumber, queryString, type RouteQuery } from '@/utils/listQuery'
+import { hasAnyQueryKey, isFromList, queryNumber, queryString, type RouteQuery } from '@/utils/listQuery'
 import { useColumnWidths } from '@/composables/useColumnWidths'
 import { useColumnConfig } from '@/composables/useColumnConfig'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 import type { DevPriority, DevQuery, DevRequest, DevStatus } from '@/types'
 
 /**
@@ -134,6 +135,9 @@ const DEV_COL_DEFS: Record<string, DevColDef> = {
 const dict = useDictStore()
 const router = useRouter()
 const route = useRoute()
+
+/** URL 即状态：把筛选/页码同步进本页地址，浏览器「返回」落回带状态的地址 */
+const { syncListQuery, isSelfSync } = useListQuerySync()
 
 const loading = ref(false)
 const items = ref<DevRequest[]>([])
@@ -581,20 +585,22 @@ const activeFilterCount = computed(() => {
  * 默认排序：
  *   发布上线记录 → 上线时间倒序；任务池 → 预计上线时间正序（先到期先做）；
  *   需求池 → 优先级；其余 → 提交时间倒序。
+ * 提取成函数：「干净地址」重置（侧边栏菜单重进）时也回到这里。
  */
-const sortField = ref<'createdAt' | 'priority' | 'releasedAt' | 'planReleaseDate'>(
-  props.released
-    ? 'releasedAt'
-    : props.scheduled
-      ? 'planReleaseDate'
-      : props.stage === '需求池'
-        ? 'priority'
-        : 'createdAt',
-)
+function defaultSortField(): 'createdAt' | 'priority' | 'releasedAt' | 'planReleaseDate' {
+  if (props.released) return 'releasedAt'
+  if (props.scheduled) return 'planReleaseDate'
+  if (props.stage === '需求池') return 'priority'
+  return 'createdAt'
+}
+
 /** 评审池是待办队列 → 默认正序（先来先审）；任务池按预计上线时间正序；其它页默认最新在前 */
-const sortOrder = ref<'ASC' | 'DESC'>(
-  props.stage === '评审池' || props.scheduled ? 'ASC' : 'DESC',
-)
+function defaultSortOrder(): 'ASC' | 'DESC' {
+  return props.stage === '评审池' || props.scheduled ? 'ASC' : 'DESC'
+}
+
+const sortField = ref<'createdAt' | 'priority' | 'releasedAt' | 'planReleaseDate'>(defaultSortField())
+const sortOrder = ref<'ASC' | 'DESC'>(defaultSortOrder())
 
 /** 列表查询参数（列表加载与导出共用，保证导出范围与当前筛选一致） */
 function buildQuery(): DevQuery {
@@ -627,13 +633,13 @@ function buildQuery(): DevQuery {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const res = await fetchDevRequests({
-      ...buildQuery(),
-      page: page.value,
-      pageSize: pageSize.value,
-    })
+    const built = buildQuery()
+    const res = await fetchDevRequests({ ...built, page: page.value, pageSize: pageSize.value })
     items.value = res.items
     total.value = res.total
+    // 口径同步进本页 URL（第 1 页不写 page，保持地址干净）；
+    // 浏览器「返回」/F5 都落在这个地址上，挂载时 hydrate 即原样还原
+    syncListQuery({ ...built, page: page.value > 1 ? page.value : undefined, pageSize: pageSize.value })
   } catch {
     items.value = []
     total.value = 0
@@ -956,48 +962,63 @@ function registerColumns(): void {
 }
 
 /**
- * 从 URL query 还原列表状态（仅 from=list 生效，即「从详情返回」）。
+ * 从 URL query 还原列表状态。
+ * - from=list（详情「返回列表」）：完整还原筛选、排序、页码与每页条数；
+ * - 其余来源（本页 syncListQuery 回写后浏览器「返回」/ F5 / 站内跳转带筛选）：按参数逐项还原。
  * 还原项：筛选条件、排序、页码 / 每页条数，以及三处记忆开关
  * （我的需求页的查看范围、开发中心的我的任务/全部任务、评审池的隐藏待定）。
  */
 function hydrateFromQuery(q: RouteQuery): boolean {
-  if (!isFromList(q)) {
-    return false
-  }
+  const full = isFromList(q)
   const s = (k: string): string => queryString(q, k)
   const n = (k: string): number | undefined => queryNumber(q, k)
+  const has = (k: string): boolean => s(k) !== ''
 
-  filters.keyword = s('keyword')
-  filters.submitter = s('submitter')
-  filters.priority = (s('priority') as DevPriority | '') || ''
-  filters.status = (s('status') as DevStatus | '任务池' | '') || ''
-  filters.moduleId = n('moduleId')
-  filters.assigneeId = s('assigneeId')
-  filters.branch = s('branch')
-  filters.releasedStart = s('releasedStart')
-  filters.releasedEnd = s('releasedEnd')
+  if (full || has('keyword')) filters.keyword = s('keyword')
+  if (full || has('submitter')) filters.submitter = s('submitter')
+  if (full || has('priority')) filters.priority = (s('priority') as DevPriority | '') || ''
+  if (full || has('status')) filters.status = (s('status') as DevStatus | '任务池' | '') || ''
+  if (full || has('moduleId')) filters.moduleId = n('moduleId')
+  if (full || has('assigneeId')) filters.assigneeId = s('assigneeId')
+  if (full || has('branch')) filters.branch = s('branch')
+  if (full || has('releasedStart')) filters.releasedStart = s('releasedStart')
+  if (full || has('releasedEnd')) filters.releasedEnd = s('releasedEnd')
 
-  const sf = s('sortField')
-  if (sf === 'priority' || sf === 'releasedAt' || sf === 'planReleaseDate' || sf === 'createdAt') {
-    sortField.value = sf
+  if (full || has('sortField')) {
+    const sf = s('sortField')
+    if (sf === 'priority' || sf === 'releasedAt' || sf === 'planReleaseDate' || sf === 'createdAt') {
+      sortField.value = sf
+    }
   }
-  if (s('sortOrder') === 'ASC' || s('sortOrder') === 'DESC') {
-    sortOrder.value = s('sortOrder') as 'ASC' | 'DESC'
+  if (full || has('sortOrder')) {
+    if (s('sortOrder') === 'ASC' || s('sortOrder') === 'DESC') {
+      sortOrder.value = s('sortOrder') as 'ASC' | 'DESC'
+    }
   }
   if (showBattleScope.value) {
-    battleScope.value = s('assigneeSelf') === '1' ? 'mine' : 'all'
-    localStorage.setItem(BATTLE_SCOPE_KEY, battleScope.value)
+    if (full || has('assigneeSelf')) {
+      battleScope.value = s('assigneeSelf') === '1' ? 'mine' : 'all'
+      localStorage.setItem(BATTLE_SCOPE_KEY, battleScope.value)
+    }
   }
   if (showHidePending.value) {
-    hidePending.value = s('hidePending') === '1'
-    localStorage.setItem(HIDE_PENDING_KEY, hidePending.value ? '1' : '0')
+    if (full || has('hidePending')) {
+      hidePending.value = s('hidePending') === '1'
+      localStorage.setItem(HIDE_PENDING_KEY, hidePending.value ? '1' : '0')
+    }
   }
   if (showScopeSwitch.value) {
-    adminView.value = s('mine') === '1' ? 'mine' : 'all'
-    localStorage.setItem(ADMIN_VIEW_KEY, adminView.value)
+    if (full || has('mine')) {
+      adminView.value = s('mine') === '1' ? 'mine' : 'all'
+      localStorage.setItem(ADMIN_VIEW_KEY, adminView.value)
+    }
   }
-  page.value = n('page') ?? 1
-  pageSize.value = n('pageSize') ?? pageSize.value
+  if (full || has('page')) {
+    page.value = n('page') ?? 1
+  }
+  if (full || has('pageSize')) {
+    pageSize.value = n('pageSize') ?? pageSize.value
+  }
   return true
 }
 
@@ -1008,15 +1029,58 @@ onMounted(() => {
   void load()
 })
 
+/** 本页 URL 状态键（watch 判断「干净地址」用；与 syncListQuery 写入的字段一致） */
+const DEV_LIST_STATE_KEYS = [
+  'status', 'planState', 'mine', 'hidePending', 'keyword', 'submitter', 'priority', 'moduleId',
+  'assigneeId', 'branch', 'assigneeSelf', 'releasedStart', 'releasedEnd', 'sortField', 'sortOrder',
+  'page', 'pageSize',
+]
+
+/**
+ * 干净地址重置（侧边栏菜单重进本页）：筛选清空、排序与三处记忆开关回到挂载默认。
+ * 与用户点「清空筛选」（onReset）不同：这里连排序一起还原，
+ * 让「点菜单重新进列表」的体验与首次进入完全一致。
+ */
+function resetFromMenu(): void {
+  filters.keyword = ''
+  filters.submitter = ''
+  filters.priority = ''
+  filters.status = ''
+  filters.moduleId = undefined
+  filters.assigneeId = ''
+  filters.branch = ''
+  filters.releasedStart = ''
+  filters.releasedEnd = ''
+  sortField.value = defaultSortField()
+  sortOrder.value = defaultSortOrder()
+  if (showBattleScope.value) {
+    battleScope.value = localStorage.getItem(BATTLE_SCOPE_KEY) === 'all' ? 'all' : 'mine'
+  }
+  if (showHidePending.value) {
+    hidePending.value = localStorage.getItem(HIDE_PENDING_KEY) !== '0'
+  }
+  if (showScopeSwitch.value) {
+    adminView.value = localStorage.getItem(ADMIN_VIEW_KEY) === 'mine' ? 'mine' : 'all'
+  }
+  page.value = 1
+  void load()
+}
+
 watch(
   () => route.query,
-  () => {
-    // 支持跳转带入状态筛选（仅「我的需求」页生效）
-    const q = route.query
-    if (!props.stage && q.status) {
-      filters.status = String(q.status) as DevStatus
-      void load()
+  (q) => {
+    // 本页 syncListQuery 自己 replace 的回声：状态已是最新，跳过避免重复加载
+    if (isSelfSync(q)) {
+      return
     }
+    // 干净地址（侧边栏菜单重进本页）：回到挂载默认
+    if (!isFromList(q) && !hasAnyQueryKey(q, DEV_LIST_STATE_KEYS)) {
+      resetFromMenu()
+      return
+    }
+    // 含口径参数（浏览器「返回」/ 站内跳转带筛选，如我的需求页通知跳转带状态）：按参数还原后重载
+    hydrateFromQuery(q)
+    void load()
   },
 )
 </script>

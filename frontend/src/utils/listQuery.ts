@@ -36,6 +36,11 @@ export function isFromList(q: RouteQuery): boolean {
   return queryString(q, 'from') === 'list'
 }
 
+/** query 里是否含指定键中任一非空值（列表页判断「干净地址 = 菜单重进要重置」用） */
+export function hasAnyQueryKey(q: RouteQuery, keys: readonly string[]): boolean {
+  return keys.some((k) => queryString(q, k) !== '')
+}
+
 /** 把对象压成合法 query（跳过空值），供 router.push 使用 */
 export function toRouteQuery(obj: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {}

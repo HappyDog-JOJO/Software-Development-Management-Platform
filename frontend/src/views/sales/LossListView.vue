@@ -7,8 +7,8 @@
  * - 表格列：编号、客户、丢单时间、各维度、报价、业务员、部门…；行内展开看输单原因全文
  * - 可见范围：销售员仅自己，销售经理/管理员全部（服务端判定，页面只负责提示）
  */
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { useAuthStore } from '@/stores/auth'
@@ -18,11 +18,20 @@ import { deleteLostOrder } from '@/api/salesloss'
 import { canDeleteLoss } from '@/constants/user'
 import { ISSUE_QUICK_RANGES } from '@/constants/issue'
 import { fileStamp, fmtDateTime, quickRange } from '@/utils/format'
+import {
+  hasAnyQueryKey,
+  isFromList,
+  queryNumber,
+  queryString,
+  toRouteQuery,
+  type RouteQuery,
+} from '@/utils/listQuery'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import ColumnConfig from '@/components/ColumnConfig.vue'
 import type { LostOrder, LostOrderQuery } from '@/types'
 import { useColumnWidths } from '@/composables/useColumnWidths'
 import { useColumnConfig, type ColumnMeta } from '@/composables/useColumnConfig'
+import { useListQuerySync } from '@/composables/useListQuerySync'
 
 /** 表格列宽记忆（按当前用户隔离，拖动后自动记住） */
 const colw = useColumnWidths('sales-loss-list')
@@ -63,6 +72,10 @@ const auth = useAuthStore()
 const dict = useDictStore()
 const store = useLossStore()
 const router = useRouter()
+const route = useRoute()
+
+/** URL 即状态：把筛选/页码同步进本页地址，浏览器「返回」落回带状态的地址 */
+const { syncListQuery, isSelfSync } = useListQuerySync()
 
 const quickRangeValue = ref<'' | 'today' | 'week' | 'month' | 'custom'>('')
 
@@ -126,6 +139,9 @@ async function load(): Promise<void> {
   if (store.highlightId) {
     store.highlightId = null
   }
+  // 口径同步进本页 URL（第 1 页不写 page，保持地址干净）；
+  // 浏览器「返回」/F5 都落在这个地址上，挂载时 hydrate 即原样还原
+  syncListQuery({ ...filters, page: store.page > 1 ? store.page : undefined, pageSize: store.pageSize })
 }
 
 function onQuickRange(v: string | number | boolean | undefined): void {
@@ -184,8 +200,66 @@ function onSortChange(payload: { prop: string; order: string | null }): void {
   void load()
 }
 
+/**
+ * 从 URL query 还原列表状态。
+ * - from=list（编辑页「返回」）：完整还原筛选、排序、页码与每页条数；
+ * - 其余来源（本页 syncListQuery 回写后浏览器「返回」/ F5）：按参数逐项还原。
+ */
+function hydrateFromQuery(q: RouteQuery): void {
+  const full = isFromList(q)
+  const s = (k: string): string => queryString(q, k)
+  const n = (k: string): number | undefined => queryNumber(q, k)
+  const has = (k: string): boolean => s(k) !== ''
+
+  if (full || has('dateStart')) filters.dateStart = s('dateStart')
+  if (full || has('dateEnd')) filters.dateEnd = s('dateEnd')
+  if (full || has('lossTypeId')) filters.lossTypeId = n('lossTypeId')
+  if (full || has('lossStageId')) filters.lossStageId = n('lossStageId')
+  if (full || has('industryId')) filters.industryId = n('industryId')
+  if (full || has('companyScaleId')) filters.companyScaleId = n('companyScaleId')
+  if (full || has('budgetMatchId')) filters.budgetMatchId = n('budgetMatchId')
+  if (full || has('remoteDemo')) filters.remoteDemo = s('remoteDemo') === '1' ? '1' : s('remoteDemo') === '0' ? '0' : ''
+  if (full || has('customized')) filters.customized = s('customized') === '1' ? '1' : s('customized') === '0' ? '0' : ''
+  if (full || has('salesman')) filters.salesman = s('salesman')
+  if (full || has('keyword')) filters.keyword = s('keyword')
+  if (full || has('sortField')) {
+    const sf = s('sortField')
+    if (sf === 'lostAt' || sf === 'finalQuote' || sf === 'createdAt') {
+      filters.sortField = sf
+    }
+  }
+  if (full || has('sortOrder')) filters.sortOrder = s('sortOrder') === 'ASC' ? 'ASC' : 'DESC'
+  // 由日期区间反推快捷按钮高亮（回退后仍显示「今日 / 近 7 天 / 本月」）
+  quickRangeValue.value = detectQuickRange(filters.dateStart ?? '', filters.dateEnd ?? '')
+  if (full || has('page')) store.page = n('page') ?? 1
+  if (full || has('pageSize')) store.pageSize = n('pageSize') ?? store.pageSize
+}
+
+/** 由日期区间反推快捷按钮高亮（与问题列表同款逻辑） */
+function detectQuickRange(dateStart: string, dateEnd: string): '' | 'today' | 'week' | 'month' | 'custom' {
+  if (!dateStart && !dateEnd) {
+    return ''
+  }
+  for (const key of ['today', 'week', 'month'] as const) {
+    const r = quickRange(key)
+    if (r.dateStart === dateStart && r.dateEnd === dateEnd) {
+      return key
+    }
+  }
+  return 'custom'
+}
+
 function onEdit(row: LostOrder): void {
-  void router.push({ path: '/sales/loss/create', query: { id: String(row.id) } })
+  // 带上列表口径（筛选 + 页码）：编辑页保存/取消返回后，本页从 URL 还原，不会被重置
+  void router.push({
+    path: '/sales/loss/create',
+    query: { id: String(row.id), from: 'list', listPath: route.path, ...listStateQuery() },
+  })
+}
+
+/** 当前列表口径（筛选 / 排序 / 页码 / 每页条数），与 syncListQuery 写入本页 URL 的字段一致 */
+function listStateQuery(): Record<string, string> {
+  return toRouteQuery({ ...filters, page: store.page > 1 ? store.page : undefined, pageSize: store.pageSize })
 }
 
 async function onDelete(row: LostOrder): Promise<void> {
@@ -247,6 +321,13 @@ async function onExport(): Promise<void> {
   }
 }
 
+/** 本页 URL 状态键（挂载守卫与 watch 判断「干净地址」用；与 syncListQuery 写入的字段一致） */
+const LOSS_STATE_KEYS = [
+  'dateStart', 'dateEnd', 'lossTypeId', 'lossStageId', 'industryId', 'companyScaleId',
+  'budgetMatchId', 'remoteDemo', 'customized', 'salesman', 'keyword', 'sortField', 'sortOrder',
+  'page', 'pageSize',
+]
+
 onMounted(async () => {
   colcfg.register([
     { key: 'lostNo', label: '编号' },
@@ -266,8 +347,30 @@ onMounted(async () => {
     { key: 'createdAt', label: '提交时间' },
     { key: '操作', label: '操作', fixed: true } as ColumnMeta,
   ])
+  // 还原列表口径（编辑页返回 / 浏览器返回 / F5）：必须在首次加载前完成
+  // 干净地址（首次进入/菜单点击）不 hydrate，走挂载默认
+  if (isFromList(route.query) || hasAnyQueryKey(route.query, LOSS_STATE_KEYS)) {
+    hydrateFromQuery(route.query)
+  }
   await Promise.all([dict.load(), load()])
 })
+
+watch(
+  () => route.query,
+  (q) => {
+    // 本页 syncListQuery 自己 replace 的回声：状态已是最新，跳过避免重复加载
+    if (isSelfSync(q)) {
+      return
+    }
+    // 干净地址（侧边栏菜单重进本页）：重置筛选与页码，避免残留上一次的口径
+    if (!isFromList(q) && !hasAnyQueryKey(q, LOSS_STATE_KEYS)) {
+      onReset()
+      return
+    }
+    hydrateFromQuery(q)
+    void load()
+  },
+)
 </script>
 
 <template>
