@@ -11,6 +11,9 @@ declare(strict_types=1);
  * 方案见 docs/需求管理模块-需求方案.md。
  */
 
+// PingCode 成员表用于负责人筛选/认领反查，模块内多处用到，统一在这里加载。
+require_once __DIR__ . '/../inc/pingcode.php';
+
 /** 需求编号：XQ + 年月日时分秒 + 3 位随机 */
 function qly_devreq_no(): string
 {
@@ -128,6 +131,59 @@ function qly_devreq_base_from(): string
 }
 
 /** 列表筛选（不含权限范围） */
+/**
+ * PingCode 项目成员列表（走 1 小时缓存，取不到就返回空数组，绝不让列表因此报错）。
+ * 负责人的 assignee_id 只有同步 PingCode 时才会补上；认领、行内改负责人要靠姓名反查 ID。
+ */
+function qly_devreq_members_cached(): array
+{
+    static $cache = null;
+    if (is_array($cache)) {
+        return $cache;
+    }
+    $cache = [];
+    try {
+        $projectId = qly_pingcode_resolve_project((string) qly_pingcode_env('PINGCODE_PROJECT_ID'));
+        $typeId = qly_pingcode_task_type_id($projectId);
+        $opts = qly_pingcode_task_options($projectId, $typeId);
+        if (is_array($opts['members'] ?? null)) {
+            $cache = $opts['members'];
+        }
+    } catch (Throwable $e) {
+        $cache = [];
+    }
+    return $cache;
+}
+
+/** 按成员 ID 反查姓名；查不到返回空串 */
+function qly_devreq_member_name_by_id(string $memberId): string
+{
+    if ($memberId === '') {
+        return '';
+    }
+    foreach (qly_devreq_members_cached() as $m) {
+        if ((string) ($m['id'] ?? '') === $memberId) {
+            return trim((string) ($m['name'] ?? ''));
+        }
+    }
+    return '';
+}
+
+/** 按姓名反查成员 ID；查不到返回空串 */
+function qly_devreq_member_id_by_name(string $name): string
+{
+    $name = trim($name);
+    if ($name === '') {
+        return '';
+    }
+    foreach (qly_devreq_members_cached() as $m) {
+        if (trim((string) ($m['name'] ?? '')) === $name) {
+            return (string) ($m['id'] ?? '');
+        }
+    }
+    return '';
+}
+
 function qly_devreq_filters(): array
 {
     $where = '';
@@ -194,10 +250,19 @@ function qly_devreq_filters(): array
         $params[':kw3'] = $kw;
     }
     // 负责人筛选（PingCode 成员 id）
+    // 认领只写得出姓名、assignee_id 要等同步 PingCode 才补上，所以这里 id 与姓名都可以命中，
+    // 否则「认领后没同步」的任务在按负责人筛选时会凭空消失。
     $assigneeId = (string) qly_input('assigneeId', '');
     if ($assigneeId !== '') {
-        $where .= ' AND i.assignee_id = :asg';
-        $params[':asg'] = $assigneeId;
+        $assigneeName = qly_devreq_member_name_by_id($assigneeId);
+        if ($assigneeName !== '') {
+            $where .= ' AND (i.assignee_id = :asg OR i.assignee_name = :asgname)';
+            $params[':asg'] = $assigneeId;
+            $params[':asgname'] = $assigneeName;
+        } else {
+            $where .= ' AND i.assignee_id = :asg';
+            $params[':asg'] = $assigneeId;
+        }
     }
     // 开发分支筛选（开发中心 / 发布上线记录页）：精确匹配
     $branch = trim((string) qly_input('branch', ''));
@@ -1221,11 +1286,14 @@ function qly_api_devreqs_develop(): void
     }
     $name = $user['name'] !== '' ? (string) $user['name'] : (string) $user['account'];
     $now = date('Y-m-d H:i:s');
-    // 认领即成为负责人：把当前用户姓名写进 assignee_name，让「我的任务」立即能看到。
-    // assignee_id 是 PingCode 成员 id，认领这一刻拿不到，留空等同步时补。
+    // 认领即成为负责人：姓名写进 assignee_name（「我的任务」按姓名匹配），
+    // 同时按姓名反查 PingCode 成员 id 一起落库 —— 否则负责人筛选（按 id）会漏掉这条，
+    // 必须等同步 PingCode 才能筛出来。反查不到（非项目成员/外网不通）就留空，不影响认领。
+    $memberId = qly_devreq_member_id_by_name($name);
     qly_update('dev_request', $id, [
         'status' => '开发中心',
         'battle_at' => $now,
+        'assignee_id' => $memberId !== '' ? $memberId : null,
         'assignee_name' => $name,
         'updated_at' => $now,
     ]);
