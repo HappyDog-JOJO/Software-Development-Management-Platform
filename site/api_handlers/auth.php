@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 /** 认证接口：登录 / 注册 / 退出 / 改密 / 资料 */
 
+// 登录/资料返回体里附带可查看页面（角色管理配置），前端据此渲染菜单与守卫
+require_once __DIR__ . '/../inc/roles.php';
+
 function qly_api_auth_login(): void
 {
     $account = (string) qly_input('account', '');
@@ -22,7 +25,7 @@ function qly_api_auth_login(): void
     $token = qly_issue_token((int) $row['id']);
     $row['token'] = $token;
     qly_log($row, '登录', (string) $row['account'], '登录成功');
-    qly_ok(['token' => $token, 'user' => qly_user_public($row)], '登录成功');
+    qly_ok(['token' => $token, 'user' => qly_user_with_pages($row)], '登录成功');
 }
 
 /**
@@ -97,7 +100,7 @@ function qly_api_auth_register(): void
     ]);
     $row = qly_one('SELECT * FROM `user` WHERE id = :id', [':id' => $id]);
     qly_log($row, '注册', $account, '新用户注册，角色：销售员（部门：' . (string) $dept['name'] . '）');
-    qly_ok(qly_user_public($row), '注册成功');
+    qly_ok(qly_user_with_pages($row), '注册成功');
 }
 
 function qly_api_auth_logout(): void
@@ -148,7 +151,7 @@ function qly_api_auth_profile(): void
     $user = qly_auth_user();
     $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
     if ($method === 'GET') {
-        qly_ok(qly_user_public($user));
+        qly_ok(qly_user_with_pages($user));
     }
     $data = [];
     $avatar = qly_input('avatar');
@@ -172,5 +175,5 @@ function qly_api_auth_profile(): void
     qly_update('user', (int) $user['id'], $data);
     $fresh = qly_one('SELECT u.*, d.name AS department_name FROM `user` u LEFT JOIN `department` d ON d.id = u.department_id WHERE u.id = :id', [':id' => (int) $user['id']]);
     qly_log($user, '用户管理', (string) $user['account'], '更新个人资料：' . implode('、', array_keys($data)));
-    qly_ok(qly_user_public($fresh), '资料已更新');
+    qly_ok(qly_user_with_pages($fresh), '资料已更新');
 }

@@ -45,6 +45,11 @@ $routes = [
     'users/delete' => [['POST', 'DELETE'], 'users.php', 'qly_api_users_delete'],
     'users/batch' => [['POST'], 'users.php', 'qly_api_users_batch'],
 
+    // 角色管理（角色说明 + 可查看页面）：列表/保存仅管理员，mine 供登录用户刷新自身菜单
+    'roles/list' => [['GET'], 'roles.php', 'qly_api_roles_list'],
+    'roles/save' => [['POST', 'PUT'], 'roles.php', 'qly_api_roles_save'],
+    'roles/mine' => [['GET'], 'roles.php', 'qly_api_roles_mine'],
+
     'departments' => [['GET'], 'departments.php', 'qly_api_departments_list'],
     'departments/public' => [['GET'], 'departments.php', 'qly_api_departments_public'],    'departments/save' => [['POST'], 'departments.php', 'qly_api_departments_save'],
     'departments/status' => [['POST', 'PUT'], 'departments.php', 'qly_api_departments_status'],

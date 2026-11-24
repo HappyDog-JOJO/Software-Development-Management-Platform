@@ -103,8 +103,8 @@ function goNotifyCenter(): void {
   void router.push('/notifications')
 }
 
-/** 按角色过滤菜单 */
-const visibleMenu = computed<MenuNode[]>(() => MENU.filter((m) => auth.hasRole(m.roles)))
+/** 按「角色 + 角色管理里配置的可查看页面」过滤菜单 */
+const visibleMenu = computed<MenuNode[]>(() => MENU.filter((m) => auth.canVisitPage(m.key, m.roles)))
 
 const menuGroups = computed(() => {
   const groups: Array<{ name: string; items: MenuNode[] }> = []
@@ -236,6 +236,8 @@ const menuIconMap: Record<string, string> = {
   kanban: 'M3 4h5v16H3V4Zm6.5 0h5v10h-5V4ZM16 4h5v13h-5V4Z',
   // 销售分析：柱状图 + 趋势线，与「报表统计」的 chart 图标区分
   sales: 'M4 13h3v7H4v-7Zm6.5-5h3v12h-3V8ZM17 3h3v17h-3V3ZM3 21.2h18v1.4H3v-1.4Z',
+  // 角色管理：两人一组（用户画像）
+  role: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7 1a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-7 1c-3.3 0-6 1.7-6 4v2h12v-2c0-2.3-2.7-4-6-4Zm7 .6c-.8 0-1.6.1-2.3.3 1.5.9 2.3 2.2 2.3 3.8V20h5v-1.6c0-2.1-2.2-3.8-5-3.8Z',
   gear: 'M19.4 13a7.5 7.5 0 0 0 .1-1 7.5 7.5 0 0 0-.1-1l2.1-1.6a.5.5 0 0 0 .1-.7l-2-3.4a.5.5 0 0 0-.6-.2l-2.5 1a7.7 7.7 0 0 0-1.7-1l-.4-2.6a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 0-.5.4l-.4 2.7a7.7 7.7 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.4a.5.5 0 0 0 .1.7L4.5 11a7.5 7.5 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.7l2 3.4c.1.2.4.3.6.2l2.5-1a7.7 7.7 0 0 0 1.7 1l.4 2.6c0 .3.2.5.5.5h4c.2 0 .4-.2.5-.4l.4-2.7a7.7 7.7 0 0 0 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.4a.5.5 0 0 0-.1-.7L19.4 13ZM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z',
 }
 

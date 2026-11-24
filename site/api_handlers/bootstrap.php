@@ -12,6 +12,7 @@ declare(strict_types=1);
 // 复用字典类型文案与值班人展示构造（qly_duty_today_payload）
 require_once __DIR__ . '/dicts.php';
 require_once __DIR__ . '/duty.php';
+require_once __DIR__ . '/../inc/roles.php';
 
 function qly_api_bootstrap(): void
 {
@@ -58,7 +59,8 @@ function qly_api_bootstrap(): void
     );
 
     qly_ok([
-        'user' => qly_user_public($user),
+        // 用户信息带 pageKeys：刷新页面后菜单与路由守卫仍按角色配置渲染
+        'user' => qly_user_with_pages($user),
         'dicts' => $dictItems,
         'departments' => $departments,
         'dutyToday' => array_merge(['date' => $today], qly_duty_today_payload($duty)),

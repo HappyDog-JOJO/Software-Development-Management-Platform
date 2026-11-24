@@ -51,6 +51,40 @@ export const useAuthStore = defineStore('auth', () => {
     return roles.value.some((r) => rolesNeeded.includes(r))
   }
 
+  /** 服务端下发的可查看页面（null 表示未下发，回退按角色判断） */
+  const pageKeys = computed<string[] | null>(() => {
+    const keys = user.value?.pageKeys
+    return Array.isArray(keys) ? keys : null
+  })
+
+  /**
+   * 页面访问判断：以「设置 → 角色管理」配置的可查看页面为准。
+   * - 管理员始终可见全部页面
+   * - 未下发表配置（旧缓存 / 接口异常）时回退按角色判断
+   * - 隐藏页（详情、个人中心等）不在页面目录里，仍按角色判断
+   * - 未声明 roles 的页面（公开基础能力）不拦
+   */
+  function canVisitPage(
+    key?: string,
+    rolesNeeded?: Array<Role | string>,
+    hidden = false,
+  ): boolean {
+    if (!rolesNeeded || rolesNeeded.length === 0) {
+      return true
+    }
+    if (hidden || !key) {
+      return hasRole(rolesNeeded)
+    }
+    if (isAdmin.value || user.value?.isAdmin === true) {
+      return true
+    }
+    const keys = pageKeys.value
+    if (!keys) {
+      return hasRole(rolesNeeded)
+    }
+    return keys.includes(key)
+  }
+
   /** 数据范围：仅当只有销售经理（无销售员/售后/管理员）时才是本部门 */
   const isDeptScoped = computed(
     () =>
@@ -105,6 +139,8 @@ export const useAuthStore = defineStore('auth', () => {
     roles,
     isLoggedIn,
     isAdmin,
+    pageKeys,
+    canVisitPage,
     isSales,
     isService,
     isManager,

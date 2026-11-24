@@ -433,6 +433,19 @@ CREATE TABLE IF NOT EXISTS `lost_order` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='输单记录（销售分析）';
 SQL;
 
+$ddl['role'] = <<<'SQL'
+CREATE TABLE IF NOT EXISTS `role` (
+  `code` VARCHAR(20) NOT NULL COMMENT '角色编码（与后端角色常量一致）',
+  `name` VARCHAR(20) NOT NULL COMMENT '角色名称',
+  `description` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '角色说明（可在角色管理里编辑）',
+  `pages` TEXT DEFAULT NULL COMMENT '可查看页面（JSON 数组，key=前端路由 name；NULL=未配置，用内置默认）',
+  `sort` INT NOT NULL DEFAULT 0 COMMENT '展示排序（越小越靠前）',
+  `created_at` DATETIME NOT NULL COMMENT '创建时间',
+  `updated_at` DATETIME DEFAULT NULL COMMENT '最近修改时间',
+  PRIMARY KEY (`code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='角色（角色说明与可查看页面）';
+SQL;
+
 $ddl['dev_request_comment'] = <<<'SQL'
 CREATE TABLE IF NOT EXISTS `dev_request_comment` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
@@ -485,7 +498,7 @@ CREATE TABLE IF NOT EXISTS `issue_change` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='问题字段变更历史（改前/改后）';
 SQL;
 
-foreach (['department', 'user', 'user_token', 'dict_item', 'issue', 'issue_attachment', 'issue_append', 'handle_record', 'handle_attachment', 'issue_change', 'duty_schedule', 'bug_duty_order', 'notice', 'operation_log', 'notification', 'site_config', 'dev_request', 'dev_request_attachment', 'dev_request_comment', 'dev_request_change', 'lost_order'] as $t) {
+foreach (['department', 'user', 'user_token', 'dict_item', 'issue', 'issue_attachment', 'issue_append', 'handle_record', 'handle_attachment', 'issue_change', 'duty_schedule', 'bug_duty_order', 'notice', 'operation_log', 'notification', 'site_config', 'dev_request', 'dev_request_attachment', 'dev_request_comment', 'dev_request_change', 'lost_order', 'role'] as $t) {
     $sql[] = '-- 表：' . $t;
     $sql[] = $ddl[$t];
     $sql[] = '';
@@ -519,6 +532,26 @@ $sql[] = 'INSERT INTO `user` (`id`,`account`,`password_hash`,`name`,`phone`,`dep
     . implode(',', array_map(fn(array $u): string => '(' . $u[0] . ',' . q($u[1]) . ',' . q($demoPass) . ',' . q($u[2]) . ',NULL,NULL,' . q($u[3]) . ',1,0,' . q('2026-10-06 09:00:00') . ')', $demoUsers))
     . ' ON DUPLICATE KEY UPDATE `name`=VALUES(`name`),`roles`=VALUES(`roles`),`status`=VALUES(`status`),`must_change_password`=VALUES(`must_change_password`);';
 $sql[] = '';
+/* ---------------- 初始数据：角色说明与默认可查看页面 ---------------- */
+$roleSeeds = [
+    ['管理员', '管理员', '系统全量权限：售后、需求、销售分析与系统配置全部可见可操作。管理员不受页面配置限制，始终可见全部页面。'],
+    ['销售员', '销售员', '提单与跟单：提交/查看售后问题（仅本人可见），提交需求并跟踪「我的需求」，登记与查看输单、看输单分析。'],
+    ['售后服务人员', '售后服务人员', '售后处理：处理与关闭售后问题、查看报表统计，同时可以提交需求并跟踪「我的需求」。'],
+    ['销售经理', '销售经理', '销售管理：查看本部门售后问题与报表统计，提交需求，登记/查看输单与输单分析。'],
+    ['评审委员', '评审委员', '需求评审：评审池审批需求、需求池查看、任务池/开发中心跟踪进度，并在「发布上线」确认上线。'],
+    ['产品经理', '产品经理', '产品排期：需求池查看、排期池安排上线时间、任务池与开发中心跟踪进度（含指定负责人）。'],
+    ['开发工程师', '开发工程师', '开发执行：需求池认领需求、任务池查看待开发任务、开发中心提交分支与发布。'],
+];
+$sql[] = '';
+$sql[] = '-- 角色种子（7 个既有角色：只写说明，pages 留 NULL=未配置，可查看页面用代码内置默认；重复执行只更新名称）';
+$sql[] = 'INSERT INTO `role` (`code`,`name`,`description`,`pages`,`sort`,`created_at`,`updated_at`) VALUES '
+    . implode(',', array_map(
+        fn(array $r, int $i): string => '(' . q($r[0]) . ',' . q($r[1]) . ',' . q($r[2]) . ',NULL,' . $i . ',' . q('2026-11-24 11:00:00') . ',NULL)',
+        $roleSeeds,
+        array_keys($roleSeeds)
+    ))
+    . ' ON DUPLICATE KEY UPDATE `name`=VALUES(`name`);';
+
 $sql[] = '-- 需求管理模块样例需求（各环节一条；module_id 留空，仅写模块名称快照，避免依赖字典种子）';
 $sql[] = 'INSERT INTO `dev_request` (`id`,`req_no`,`title`,`description`,`module_id`,`module_name`,`priority`,`status`,`submitter_id`,`submitter_account`,`submitter_name`,`reviewer_id`,`reviewer_name`,`review_comment`,`reviewed_at`,`pm_id`,`pm_name`,`design_doc`,`branch`,`dev_leader_id`,`dev_leader_name`,`designed_at`,`dev_done_note`,`dev_done_at`,`inspector_id`,`inspector_name`,`inspect_result`,`inspect_comment`,`inspected_at`,`reject_count`,`released_at`,`released_by`,`pingcode_task_id`,`pingcode_task_no`,`pingcode_task_url`,`pingcode_synced_at`,`pool_at`,`design_at`,`battle_at`,`inspect_at`,`frontline_at`,`created_at`,`updated_at`,`design_url`) VALUES'
     . ' (9001,\'XQDEMO01\',\'客户对账单导出增加筛选条件\',\'销售导出对账单时希望按时间范围与客户名称筛选，减少手工整理工作量。\',NULL,\'综合\',\'紧急\',\'评审池\',1,\'管理员\',\'管理员\',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,0,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,\'2026-10-06 09:10:00\',NULL,NULL),'

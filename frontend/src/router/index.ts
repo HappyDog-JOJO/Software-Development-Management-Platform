@@ -190,6 +190,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '字典管理', roles: [ROLE_ADMIN], icon: 'dict', group: '系统管理' },
       },
       {
+        path: 'system/roles',
+        name: 'SystemRoles',
+        component: () => import('@/views/system/SystemRoleView.vue'),
+        meta: { title: '角色管理', roles: [ROLE_ADMIN], icon: 'role', group: '系统管理' },
+      },
+      {
         path: 'system/logs',
         name: 'SystemLogs',
         component: () => import('@/views/system/LogsView.vue'),
@@ -235,6 +241,8 @@ const router = createRouter({
 })
 
 export interface MenuNode {
+  /** 页面唯一标识（= 路由 name，角色管理按它配置可查看页面） */
+  key: string
   path: string
   title: string
   icon?: string
@@ -245,29 +253,30 @@ export interface MenuNode {
 /** 导出菜单结构（按角色渲染侧边栏） */
 export const MENU: MenuNode[] = [
   // 售后管理
-  { path: '/issues/create', title: '问题提交', icon: 'edit', group: '售后管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
-  { path: '/issues', title: '问题列表', icon: 'list', group: '售后管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
-  { path: '/reports', title: '报表统计', icon: 'chart', group: '售后管理', roles: [ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/issues/create', key: 'IssueCreate', title: '问题提交', icon: 'edit', group: '售后管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/issues', key: 'IssueList', title: '问题列表', icon: 'list', group: '售后管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/reports', key: 'Reports', title: '报表统计', icon: 'chart', group: '售后管理', roles: [ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
   // 开发管理
-  { path: '/dev/create', title: '需求提交', icon: 'edit', group: '开发管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
-  { path: '/dev/mine', title: '我的需求', icon: 'list', group: '开发管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
-  { path: '/dev/review', title: '评审池', icon: 'review', group: '开发管理', roles: [ROLE_COMMITTEE, ROLE_ADMIN] },
-  { path: '/dev/pool', title: '需求池', icon: 'pool', group: '开发管理', roles: [ROLE_PM, ROLE_COMMITTEE, ROLE_DEV, ROLE_ADMIN] },
-  { path: '/dev/schedule', title: '排期池', icon: 'schedule', group: '开发管理', roles: [ROLE_PM, ROLE_ADMIN] },
-  { path: '/dev/task', title: '任务池', icon: 'task', group: '开发管理', roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN] },
-  { path: '/dev/battle', title: '开发中心', icon: 'battle', group: '开发管理', roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN] },
-  { path: '/dev/release', title: '发布上线', icon: 'release', group: '开发管理', roles: [ROLE_COMMITTEE, ROLE_ADMIN] },
+  { path: '/dev/create', key: 'DevCreate', title: '需求提交', icon: 'edit', group: '开发管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/dev/mine', key: 'DevMine', title: '我的需求', icon: 'list', group: '开发管理', roles: [ROLE_SALES, ROLE_SERVICE, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/dev/review', key: 'DevReviewPool', title: '评审池', icon: 'review', group: '开发管理', roles: [ROLE_COMMITTEE, ROLE_ADMIN] },
+  { path: '/dev/pool', key: 'DevPool', title: '需求池', icon: 'pool', group: '开发管理', roles: [ROLE_PM, ROLE_COMMITTEE, ROLE_DEV, ROLE_ADMIN] },
+  { path: '/dev/schedule', key: 'DevSchedule', title: '排期池', icon: 'schedule', group: '开发管理', roles: [ROLE_PM, ROLE_ADMIN] },
+  { path: '/dev/task', key: 'DevTaskPool', title: '任务池', icon: 'task', group: '开发管理', roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN] },
+  { path: '/dev/battle', key: 'DevBattle', title: '开发中心', icon: 'battle', group: '开发管理', roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN] },
+  { path: '/dev/release', key: 'DevRelease', title: '发布上线', icon: 'release', group: '开发管理', roles: [ROLE_COMMITTEE, ROLE_ADMIN] },
   // 销售分析（放在开发管理之后、系统管理之前）
-  { path: '/sales/loss/create', title: '输单登记', icon: 'edit', group: '销售分析', roles: [ROLE_SALES, ROLE_MANAGER, ROLE_ADMIN] },
-  { path: '/sales/loss', title: '输单列表', icon: 'list', group: '销售分析', roles: [ROLE_SALES, ROLE_MANAGER, ROLE_ADMIN] },
-  { path: '/sales/loss/analysis', title: '输单分析', icon: 'chart', group: '销售分析', roles: [ROLE_SALES, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/sales/loss/create', key: 'LossCreate', title: '输单登记', icon: 'edit', group: '销售分析', roles: [ROLE_SALES, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/sales/loss', key: 'LossList', title: '输单列表', icon: 'list', group: '销售分析', roles: [ROLE_SALES, ROLE_MANAGER, ROLE_ADMIN] },
+  { path: '/sales/loss/analysis', key: 'LossAnalysis', title: '输单分析', icon: 'chart', group: '销售分析', roles: [ROLE_SALES, ROLE_MANAGER, ROLE_ADMIN] },
   // 系统管理（固定在最下）
-  { path: '/duty', title: '值班排班', icon: 'duty', group: '系统管理', roles: [ROLE_ADMIN] },
-  { path: '/system/notices', title: '公告管理', icon: 'notice', group: '系统管理', roles: [ROLE_ADMIN] },
-  { path: '/system/users', title: '用户管理', icon: 'user', group: '系统管理', roles: [ROLE_ADMIN] },
-  { path: '/system/departments', title: '部门管理', icon: 'dept', group: '系统管理', roles: [ROLE_ADMIN] },
-  { path: '/system/dicts', title: '字典管理', icon: 'dict', group: '系统管理', roles: [ROLE_ADMIN] },
-  { path: '/system/logs', title: '操作日志', icon: 'log', group: '系统管理', roles: [ROLE_ADMIN] },
+  { path: '/duty', key: 'Duty', title: '值班排班', icon: 'duty', group: '系统管理', roles: [ROLE_ADMIN] },
+  { path: '/system/notices', key: 'SystemNotices', title: '公告管理', icon: 'notice', group: '系统管理', roles: [ROLE_ADMIN] },
+  { path: '/system/users', key: 'SystemUsers', title: '用户管理', icon: 'user', group: '系统管理', roles: [ROLE_ADMIN] },
+  { path: '/system/departments', key: 'SystemDepartments', title: '部门管理', icon: 'dept', group: '系统管理', roles: [ROLE_ADMIN] },
+  { path: '/system/dicts', key: 'SystemDicts', title: '字典管理', icon: 'dict', group: '系统管理', roles: [ROLE_ADMIN] },
+  { path: '/system/roles', key: 'SystemRoles', title: '角色管理', icon: 'role', group: '系统管理', roles: [ROLE_ADMIN] },
+  { path: '/system/logs', key: 'SystemLogs', title: '操作日志', icon: 'log', group: '系统管理', roles: [ROLE_ADMIN] },
 ]
 
 router.beforeEach((to) => {
@@ -292,8 +301,18 @@ router.beforeEach((to) => {
     return { path: '/issues/create' }
   }
 
+  // 权限：菜单页按「设置 → 角色管理」的可查看页面判断，隐藏页仍按角色判断
   const roles = to.meta.roles as Array<Role | string> | undefined
-  if (roles && roles.length > 0 && !auth.hasRole(roles)) {
+  const hidden = to.meta.hidden === true
+  if (roles && roles.length > 0 && !auth.canVisitPage(to.name as string, roles, hidden)) {
+    // 默认落地页（问题提交）对一个角色不可见时，改落到它第一个可访问的菜单，
+    // 避免一登录就撞 403（角色可查看页面由「设置 → 角色管理」配置）
+    if (to.path === '/issues/create') {
+      const fallback = MENU.find((m) => auth.canVisitPage(m.key, m.roles))
+      if (fallback) {
+        return { path: fallback.path }
+      }
+    }
     ElMessage.warning('没有访问该页面的权限')
     return { path: '/403' }
   }

@@ -41,6 +41,7 @@ export type LogType =
   | '需求撤回'
   | '提交输单'
   | '输单维护'
+  | '角色管理'
 
 /* ==================== 需求管理模块 ==================== */
 
@@ -90,11 +91,34 @@ export interface LoginUser {
   /** 首次登录是否必须修改密码（服务端下发，缺失会导致强制改密失效） */
   mustChangePassword: boolean
   createdAt: string
+  /** 可查看页面（服务端按角色配置下发；空/缺失时前端回退按角色判断） */
+  pageKeys?: string[]
+  /** 服务端判定的管理员（管理员始终可见全部页面） */
+  isAdmin?: boolean
 }
 
 export interface LoginResult {
   token: string
   user: LoginUser
+}
+
+/** 可配置页面（页面目录项：key = 路由 name） */
+export interface PageNode {
+  key: string
+  title: string
+  group: string
+}
+
+/** 角色配置（设置 → 角色管理） */
+export interface RoleInfo {
+  code: string
+  name: string
+  description: string
+  pages: string[]
+  /** 是否已自定义过页面（false 表示沿用内置默认） */
+  customized: boolean
+  userCount: number
+  updatedAt?: string | null
 }
 
 export interface User {
