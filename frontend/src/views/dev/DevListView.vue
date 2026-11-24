@@ -26,7 +26,7 @@ import {
   DEV_STATUS_OPTIONS,
   devFlowStageOf,
 } from '@/constants/devreq'
-import { canDevReq, canReviewReq, canScheduleReq, isAdmin, ROLE_PM } from '@/constants/user'
+import { canDevReq, canReviewReq, canScheduleReq, isAdmin, ROLE_PM, ROLE_SALES } from '@/constants/user'
 import DevRequestActions from '@/components/DevRequestActions.vue'
 import PingcodeSyncDialog from '@/components/PingcodeSyncDialog.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
@@ -54,15 +54,19 @@ const props = defineProps<{
 const auth = useAuthStore()
 
 /**
- * 「我的需求」页管理员的可见范围切换（仅管理员展示，记忆选择）：
- * all = 查看全部（默认，展示全公司所有人的需求），mine = 只看我的。
+ * 「我的需求」页的可见范围切换（管理员 + 销售员展示，记忆选择）：
+ * all = 查看全部（默认），mine = 只看我的。
+ * - 管理员：全部 = 全公司所有人的需求；
+ * - 销售员：全部 = 所有销售员提交的需求（后端 scope 限定），他人的只读，只能改自己的。
  */
 const ADMIN_VIEW_KEY = 'command_dev_reqs_admin_view'
 const adminView = ref<'all' | 'mine'>(
   localStorage.getItem(ADMIN_VIEW_KEY) === 'mine' ? 'mine' : 'all',
 )
-/** 仅管理员在「我的需求」页显示范围切换 */
-const showScopeSwitch = computed(() => props.mine === true && auth.isAdmin)
+/** 「我的需求」页显示范围切换：管理员看全公司，销售员看所有销售员提的（防重复提交） */
+const showScopeSwitch = computed(
+  () => props.mine === true && (auth.isAdmin || auth.hasRole([ROLE_SALES])),
+)
 /** 是否按「只看我的」过滤：管理员切到「只看我的」时为真，其余情况沿用路由的 mine 参数 */
 const scopeMine = computed(() =>
   showScopeSwitch.value ? adminView.value === 'mine' : props.mine === true,
@@ -218,7 +222,9 @@ const stageLabel = computed(() => {
 })
 const stageDesc = computed(() => {
   if (showScopeSwitch.value && adminView.value === 'all') {
-    return '管理员视角：全公司所有人的需求与最新进度（可切换为「只看我的」）。'
+    return auth.isAdmin
+      ? '管理员视角：全公司所有人的需求与最新进度（可切换为「只看我的」）。'
+      : '全部销售员提交的需求与最新进度（可查看别人提过的需求，避免重复提交；他人的只能看，修改/删除仍限本人）。'
   }
   // 任务池与需求池共用 stage='需求池'，说明文案不同，故先于 switch 判断
   if (isTaskPool.value) {

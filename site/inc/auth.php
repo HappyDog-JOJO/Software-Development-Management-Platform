@@ -335,8 +335,28 @@ function qly_can_develop_req(array $user): bool
     return qly_has_role($user, [QLY_ROLE_DEV, QLY_ROLE_ADMIN]);
 }
 
+/** 按用户 id 判断是否拥有某角色（静态缓存）：需求可见范围里要判断「提交人是不是销售员」 */
+function qly_uid_has_role(int $uid, string $role): bool
+{
+    if ($uid <= 0) {
+        return false;
+    }
+    static $cache = [];
+    if (!array_key_exists($uid, $cache)) {
+        $raw = '';
+        try {
+            $raw = (string) qly_val('SELECT `roles` FROM `user` WHERE `id` = :id', [':id' => $uid]);
+        } catch (Throwable $e) {
+            $raw = '';
+        }
+        $cache[$uid] = $raw;
+    }
+    return in_array($role, qly_parse_roles($cache[$uid] === '' ? null : $cache[$uid]), true);
+}
+
 /** 需求单条可见范围（与 qly_devreq_scope_where 保持同源）：
  * 评审委员/管理员全量；开发工程师可见需求池（待开发）与开发中心（自己可发布）；
+ * 销售员之间互通（能看其他销售员提的需求，避免重复提交，但只能改自己的）；
  * 提交人可见自己的。 */
 function qly_devreq_visible(array $user, array $r): bool
 {
@@ -346,6 +366,10 @@ function qly_devreq_visible(array $user, array $r): bool
     }
     $uid = (int) ($user['id'] ?? 0);
     if ($uid > 0 && (int) ($r['submitter_id'] ?? 0) === $uid) {
+        return true;
+    }
+    if (in_array(QLY_ROLE_SALES, $roles, true)
+        && qly_uid_has_role((int) ($r['submitter_id'] ?? 0), QLY_ROLE_SALES)) {
         return true;
     }
     $status = (string) ($r['status'] ?? '');
@@ -369,6 +393,7 @@ function qly_devreq_scope_where(array $user, string $alias = 'i'): array
     }
     $uid = (int) ($user['id'] ?? 0);
     $isDev = in_array(QLY_ROLE_DEV, $roles, true);
+    $isSales = in_array(QLY_ROLE_SALES, $roles, true);
     // PDO 原生预处理（EMULATE_PREPARES=false）不允许同名占位符重复，每个条件独立编号
     $conds = [
         "{$alias}.submitter_id = :__dv_u1",
@@ -377,9 +402,16 @@ function qly_devreq_scope_where(array $user, string $alias = 'i'): array
     if ($isDev) {
         $conds[] = "{$alias}.status IN ('需求池', '开发中心')";
     }
+    // 销售员之间互通：能看所有销售员提交的需求（只读；改/删仍由 update/delete 限本人或管理员）
+    $params = [':__dv_u1' => $uid];
+    if ($isSales) {
+        $conds[] = "{$alias}.submitter_id IN (SELECT `u2`.`id` FROM `user` `u2`"
+            . " WHERE FIND_IN_SET(:__dv_sales_role, REPLACE(`u2`.`roles`, ' ', '')) > 0)";
+        $params[':__dv_sales_role'] = QLY_ROLE_SALES;
+    }
     $conds[] = "{$alias}.status = '已上线'";
     $where = ' AND (' . implode(' OR ', $conds) . ')';
-    return [$where, [':__dv_u1' => $uid]];
+    return [$where, $params];
 }
 
 /* ==================== 销售分析模块（输单）：角色能力与数据范围 ==================== */
