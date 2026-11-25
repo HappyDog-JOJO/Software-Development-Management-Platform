@@ -2,7 +2,7 @@
 /**
  * 需求操作组件：按「角色 + 需求状态」动态渲染操作按钮与弹窗。
  * 列表页与详情页共用；操作成功后 emit('refresh') 让父级重新拉数据。
- * 覆盖动作：评审通过（备注选填，可写验收标准/范围说明）/ 待定（备注必填，暂留评审池）/ 驳回（备注必填，作废终态）、
+ * 覆盖动作：评审通过（备注选填，可写验收标准/范围说明）/ 待定（备注必填，暂留评审池）/ 驳回（备注必填；误驳可由管理员撤回）、
  *           开发（任务池 → 开发中心）、发布上线（开发中心，开发工程师/管理员）、
  *           修改/删除（提交人本人或管理员，仅评审池）。
  * link：列表内传 true → 文字按钮（与各列表页操作列一致）；详情页不传 → 实心按钮。
@@ -87,15 +87,16 @@ const showEdit = computed(
 )
 const showDelete = showEdit
 
-/* —— 撤回（仅管理员）：把处理进度退回上一步（正向流程退一步；已驳回/已取消为终态不可撤回） —— */
+/* —— 撤回（仅管理员）：把处理进度退回上一步（正向流程退一步；已驳回可撤销回到评审池；已取消不可撤回） —— */
 /** 当前状态 → 撤回后退回的目标环节（不在映射内表示不可撤回） */
 const WITHDRAW_TARGET: Partial<Record<DevStatus, DevStatus>> = {
   需求池: '评审池',
   开发中心: '需求池',
   已上线: '开发中心',
+  已驳回: '评审池',
 }
 const withdrawTarget = computed(() => WITHDRAW_TARGET[props.req.status])
-/** 管理员可见撤回按钮：状态处于正向流程且存在上一环节 */
+/** 管理员可见撤回按钮：状态存在可退回的目标环节（含已驳回 → 评审池） */
 const showWithdraw = computed(() => admin.value && !!withdrawTarget.value)
 const hasActions = computed(
   () =>
@@ -274,7 +275,7 @@ async function onRejectSubmit(): Promise<void> {
         comment: rejectForm.comment.trim(),
         attachments: toPayload(rejectForm.attachments),
       })
-      ElMessage.success('已驳回，该需求已作废')
+      ElMessage.success('已驳回，该需求已作废（如误驳，管理员可撤回）')
     }
     dialogVisible.value = false
     emit('refresh')
@@ -298,8 +299,14 @@ async function onWithdraw(): Promise<void> {
     props.req.planReleaseDate && (target === '需求池' || target === '评审池')
       ? `该需求已排期（预计上线 ${props.req.planReleaseDate}），撤回会一并清空排期。`
       : ''
+  // 已驳回 → 评审池 = 撤销误驳回：原评审结果清空、回到评审池重新评审
+  const rejectHint =
+    props.req.status === '已驳回'
+      ? `该需求当前为「已驳回」，撤回将撤销本次驳回：原评审结果清空，需求回到「评审池」等待重新评审，并通知提交人与评审委员。`
+      : ''
   await ElMessageBox.confirm(
-    `确定将需求「${props.req.title}」的处理进度撤回到「${target}」吗？撤回后相关登记会同步回退，并通知提交人与开发工程师。${planHint}${pcHint}`,
+    rejectHint ||
+      `确定将需求「${props.req.title}」的处理进度撤回到「${target}」吗？撤回后相关登记会同步回退，并通知提交人与开发工程师。${planHint}${pcHint}`,
     '撤回需求',
     { confirmButtonText: '确定撤回', cancelButtonText: '取消', type: 'warning' },
   )
@@ -353,7 +360,7 @@ const syncDefaultDescription = computed(() => {
 
 <template>
   <div v-if="hasActions" class="dev-actions" :class="{ 'dev-actions--link': link }">
-    <!-- 评审池：通过（备注选填）/ 待定（备注必填，暂留评审池）/ 驳回（备注必填，作废） -->
+    <!-- 评审池：通过（备注选填）/ 待定（备注必填，暂留评审池）/ 驳回（备注必填；误驳可撤回） -->
     <template v-if="showReview">
       <el-button v-bind="btnPrimary" @click="openReview('pass')">评审通过</el-button>
       <el-button v-bind="btnPrimary" @click="openReview('pending')">待定</el-button>
@@ -371,7 +378,7 @@ const syncDefaultDescription = computed(() => {
     <!-- 修改 / 删除（评审前；提交人本人或管理员） -->
     <el-button v-if="showEdit" v-bind="btnPrimary" @click="openEdit">修改</el-button>
     <el-button v-if="showDelete" v-bind="btnDanger" :loading="busy" @click="onDelete">删除</el-button>
-    <!-- 撤回（仅管理员）：退回上一步（需求池→评审池 / 开发中心→需求池 / 已上线→开发中心） -->
+    <!-- 撤回（仅管理员）：退回上一步（需求池→评审池 / 开发中心→需求池 / 已上线→开发中心 / 已驳回→评审池） -->
     <el-button v-if="showWithdraw" v-bind="btnDanger" :loading="busy" @click="onWithdraw">撤回</el-button>
 
     <el-dialog
@@ -380,7 +387,7 @@ const syncDefaultDescription = computed(() => {
         dialogKind === 'edit' ? '修改需求（评审前）'
         : rejectMode === 'pass' ? '评审通过'
         : rejectMode === 'pending' ? '评审待定（暂留评审池）'
-        : '评审驳回（作废）'
+        : '评审驳回'
       "
       width="560px"
       append-to-body
@@ -428,7 +435,7 @@ const syncDefaultDescription = computed(() => {
             ? '通过后需求进入需求池，等待产品经理在「排期池」安排上线时间。备注选填，会记入需求详情的「评审意见」，提交人与开发都能看到。'
             : rejectMode === 'pending'
               ? '待定的需求将保留在评审池并标记「待定」，之后仍可评审通过或驳回。'
-              : '评审驳回后该需求将直接作废（终态），提交人如仍需要请重新提交新需求。'"
+              : '评审驳回后该需求将作废，提交人如仍需要请重新提交新需求；如属误驳，管理员可撤回，需求回到评审池重新评审。'"
           style="margin-bottom: 12px"
         />
         <!-- 评审通过：可顺手定优先级（默认沿用当前值） -->

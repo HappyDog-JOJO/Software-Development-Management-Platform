@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /**
  * 需求管理模块：需求研发流接口。
- * 流程：需求提交 → 评审池（评审委员，驳回即作废）→ 需求池（开发工程师点「开发」认领）→
+ * 流程：需求提交 → 评审池（评审委员，驳回即作废，误驳可由管理员撤回）→ 需求池（开发工程师点「开发」认领）→
  *       开发中心（发布上线）→ 已上线（终态）。
  * （原「设计中心」环节已移除：需求池不再经产品经理认领设计，而是由开发工程师“开发”直接进入开发中心；
  *   开发中心也不再展示设计文档/设计人/负责人字段。）
@@ -829,7 +829,7 @@ function qly_api_devreqs_delete(): void
     qly_ok(null, '需求已删除');
 }
 
-/** 评审：评审委员 通过→需求池 / 驳回→直接作废（终态，不可重提） */
+/** 评审：评审委员 通过→需求池 / 驳回→需求作废（终态；误驳可由管理员撤回到评审池，见 #20） */
 function qly_api_devreqs_review(): void
 {
     $user = qly_auth_user();
@@ -917,7 +917,7 @@ function qly_api_devreqs_review(): void
         if (trim($comment) === '') {
             qly_fail('请填写驳回原因');
         }
-        // 评审驳回 = 直接作废（终态，不可重提；仍需要则重新提交新需求）
+        // 评审驳回 = 需求作废（终态；误驳可由管理员撤回到评审池重新评审，见 #20）
         qly_update('dev_request', $id, [
             'status' => '已驳回',
             'review_pending' => 0,
@@ -930,7 +930,7 @@ function qly_api_devreqs_review(): void
         qly_devreq_save_attachments($id, 'reject', $attachments, (int) $user['id']);
         qly_log($user, '需求评审', (string) $row['req_no'], '评审驳回（作废）：' . $row['title'] . '，原因：' . mb_substr($comment, 0, 80));
         qly_notify([(int) $row['submitter_id']], '您的需求未通过评审', '需求 ' . $row['req_no'] . ' 已作废。驳回原因：' . mb_substr($comment, 0, 80), '/dev/reqs/' . $id, (int) $user['id']);
-        qly_ok(null, '已驳回，该需求已作废');
+        qly_ok(null, '已驳回，该需求已作废（如误驳，管理员可撤回）');
     }
 
     qly_fail('无效的评审操作');
@@ -1355,8 +1355,8 @@ function qly_api_devreqs_battle_publish(): void
 }
 
 /**
- * 撤回（仅管理员）：把需求的处理进度退回上一步（正向流程退一步；已驳回/已取消为终态不可撤回）。
- * 流转规则：需求池 → 评审池；开发中心 → 需求池；已上线 → 开发中心。
+ * 撤回（仅管理员）：把需求的处理进度退回上一步（正向流程退一步；已驳回→评审池用于撤销误驳；已取消为终态不可撤回）。
+ * 流转规则：需求池 → 评审池；开发中心 → 需求池；已上线 → 开发中心；已驳回 → 评审池（撤销误驳回，等待重新评审）。
  * 回退时清理该环节产生的登记（评审结果/进入开发/上线登记），保证状态与字段自洽；
  * 退回评审池时同时清除评审待定标记（等待重新评审）。操作写入流转日志并通知相关人。
  * PingCode 工作项：已上线 → 开发中心（发布上线页的「撤回」）只退回本地进度，
@@ -1376,8 +1376,8 @@ function qly_api_devreqs_withdraw(): void
         qly_fail('需求不存在');
     }
     $status = (string) $row['status'];
-    // 正向流程退一步（已驳回/已取消/评审池不在映射内，均不可撤回）
-    $map = ['需求池' => '评审池', '开发中心' => '需求池', '已上线' => '开发中心'];
+    // 正向流程退一步；已驳回 → 评审池 = 撤销误驳回（已取消/评审池不在映射内，不可撤回）
+    $map = ['需求池' => '评审池', '开发中心' => '需求池', '已上线' => '开发中心', '已驳回' => '评审池'];
     if (!isset($map[$status])) {
         if ($status === '评审池') {
             qly_fail('需求已在评审池，无法再撤回');
@@ -1473,6 +1473,11 @@ function qly_api_devreqs_withdraw(): void
     }
 
     $logContent = '撤回需求：' . $row['title'] . '（' . $status . ' → ' . $target . '，操作人：' . $name . '）';
+    // 撤销驳回：本次评审结果已被清除，把原评审人与原因写进日志留痕（时间线可查）
+    if ($status === '已驳回') {
+        $logContent .= '；撤销驳回，原评审人：' . ((string) ($row['reviewer_name'] ?? '') !== '' ? (string) $row['reviewer_name'] : '未知')
+            . '，原驳回原因：' . ($row['review_comment'] !== null && (string) $row['review_comment'] !== '' ? (string) $row['review_comment'] : '未填写');
+    }
     if ($clearedPlanDate !== '') {
         $logContent .= '；已清空排期（原预计上线：' . $clearedPlanDate . '）';
     }
@@ -1484,18 +1489,30 @@ function qly_api_devreqs_withdraw(): void
             : '；PingCode 工作项未删除（已保留同步记录）';
     }
     qly_log($user, '需求撤回', (string) $row['req_no'], $logContent);
-    // 通知提交人（进度被退回）与开发工程师（退回后重新出现在待处理环节）
+    // 通知提交人（进度被退回）
     $submitterIds = array_values(array_filter([(int) $row['submitter_id']]));
     if ($submitterIds) {
         qly_notify($submitterIds, '需求进度已撤回', '需求 ' . $row['req_no'] . ' 的进度已被管理员撤回：' . $status . ' → ' . $target, '/dev/reqs/' . $id, (int) $user['id']);
     }
-    qly_notify(
-        qly_notify_user_ids_by_roles([QLY_ROLE_DEV]),
-        '需求被撤回到待处理环节',
-        '【' . ((string) ($row['module_name'] ?? '') !== '' ? (string) $row['module_name'] : '未分类') . '】' . $row['title'] . '（现处于' . $target . '）',
-        '/dev/reqs/' . $id,
-        (int) $user['id']
-    );
+    // 撤销驳回 → 回到评审池：通知评审委员重新评审
+    if ($status === '已驳回') {
+        qly_notify(
+            qly_notify_user_ids_by_roles([QLY_ROLE_COMMITTEE]),
+            '需求已撤销驳回，等待重新评审',
+            '【' . ((string) ($row['module_name'] ?? '') !== '' ? (string) $row['module_name'] : '未分类') . '】' . $row['title'] . '（管理员已撤销驳回，已回到评审池）',
+            '/dev/reqs/' . $id,
+            (int) $user['id']
+        );
+    } else {
+        // 通知开发工程师（退回后重新出现在待处理环节）
+        qly_notify(
+            qly_notify_user_ids_by_roles([QLY_ROLE_DEV]),
+            '需求被撤回到待处理环节',
+            '【' . ((string) ($row['module_name'] ?? '') !== '' ? (string) $row['module_name'] : '未分类') . '】' . $row['title'] . '（现处于' . $target . '）',
+            '/dev/reqs/' . $id,
+            (int) $user['id']
+        );
+    }
     qly_ok(
         [
             'status' => $target,

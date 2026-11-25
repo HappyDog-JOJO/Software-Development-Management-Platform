@@ -63,7 +63,7 @@ const stepActive = computed(() => {
 /** 当前环节名：已排期待开发显示「任务池」，与列表状态列口径一致 */
 const flowStage = computed<DevFlowStage>(() => (detail.value ? devFlowStageOf(detail.value) : '评审池'))
 const isCancelled = computed(() => detail.value?.status === '已取消')
-/** 评审驳回（作废）：时间线停在评审池，轨道高亮转为红色语义 */
+/** 评审驳回（作废；误驳可由管理员撤回）：时间线停在评审池，轨道高亮转为红色语义 */
 const isRejected = computed(() => detail.value?.status === '已驳回')
 
 /**
@@ -317,9 +317,9 @@ watch(reqId, load)
               aria-hidden="true"
             />
           </template>
-          <span v-if="isRejected" class="pill pill--red stage-rail__rejected">已驳回（作废）</span>
+          <span v-if="isRejected" class="pill pill--red stage-rail__rejected">已驳回</span>
         </div>
-        <div v-if="isRejected" class="stage-rail__hint">需求未通过评审，如仍需要请重新提交新需求</div>
+        <div v-if="isRejected" class="stage-rail__hint">需求未通过评审，如仍需要可重新提交新需求；如属误驳，管理员可点「撤回」撤销驳回</div>
       </div>
       <el-alert v-else type="info" :closable="false" title="该需求已被提交人取消" />
 

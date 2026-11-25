@@ -2,7 +2,7 @@
 /**
  * 需求提交页（需求管理模块入口）。
  * 提交人/提交部门自动带入且只读；所属模块取启用中的字典；附件最多 9 个。
- * 提交后进入评审池，等待评审委员会评审（评审驳回即作废）。
+ * 提交后进入评审池，等待评审委员会评审（评审驳回即作废；误驳可由管理员撤回）。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
