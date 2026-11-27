@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * 领取任务 · 滚动抽奖机（开发中心）。
+ * 领取任务 · 红包开箱抽奖（开发中心）。
  * 流程：父组件先调 draw-task 接口确定结果（无任务时父级提示，不打开本弹窗）→
- *       打开全屏弹窗：候选标题快速滚动约 2.5s 减速 → 定格抽中标题（放大高亮 + 彩带粒子）
- *       → 结果卡（编号/标题/优先级/预计上线）→「开始开发」关闭并让父级刷新列表。
- * 说明：结果由服务端在点按钮时就已确定（优先级层先派完再轮下一层、层内随机），
- *       滚动只是展示层的情绪价值；接口失败直接报错、绝不播放假动画。
+ *       打开弹窗：大红包浮动约 0.9s → 自动开盒（上下分离 + 金光迸发 + 彩带）→ 任务卡弹出。
+ *       结果卡 footer 只有两个动作：「再抽一个」（emit again，父组件重新抽奖重播动画）/「关闭」。
+ *       领取在点按钮瞬间已由服务端生效（优先级层先派完再轮下一层、层内随机），
+ *       动画只是展示层的情绪价值；接口失败直接报错、绝不播放假动画。
  *       prefers-reduced-motion 用户跳过动画直接出结果卡。
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
@@ -13,18 +13,14 @@ import { DEV_PRIORITY_CLASS } from '@/constants/devreq'
 import type { DrawTaskResult } from '@/api/devreq'
 
 const props = defineProps<{ result: DrawTaskResult }>()
-const emit = defineEmits<{ (e: 'confirm'): void }>()
+const emit = defineEmits<{ (e: 'again'): void; (e: 'close'): void }>()
 
 const visible = defineModel<boolean>({ required: true })
 
-/** 滚动中的候选标题（素材：任务池当前标题；拉不到时用占位词） */
-const reelItems = ref<string[]>([])
-/** 阶段：rolling 滚动 / done 出结果卡 */
-const phase = ref<'rolling' | 'done'>('rolling')
-/** 滚动窗口当前偏移（px，向上滚动） */
-const offset = ref(0)
+/** 阶段：idle 红包浮动 / opening 开盒瞬间 / done 结果卡 */
+const phase = ref<'idle' | 'opening' | 'done'>('idle')
 
-/** 彩带粒子（定格时生成一次，纯 CSS 动画） */
+/** 彩带粒子（开盒瞬间生成一次，纯 CSS 动画；金红喜庆配色） */
 interface Confetti {
   id: number
   left: number
@@ -33,85 +29,68 @@ interface Confetti {
   color: string
   size: number
   rotate: number
+  drift: number
 }
 const confetti = ref<Confetti[]>([])
 
-const CONFETTI_COLORS = ['#f56c6c', '#e6a23c', '#67c23a', '#409eff', '#9b59f6', '#f2c14e']
+const CONFETTI_COLORS = ['#f2c14e', '#ffd700', '#f56c6c', '#ff9a62', '#9b59f6', '#67c23a']
 
 function makeConfetti(): void {
-  confetti.value = Array.from({ length: 26 }, (_, i) => ({
+  confetti.value = Array.from({ length: 42 }, (_, i) => ({
     id: i,
-    left: Math.random() * 100,
-    delay: Math.random() * 0.6,
-    duration: 1.6 + Math.random() * 1.4,
+    left: 8 + Math.random() * 84,
+    delay: Math.random() * 0.5,
+    duration: 1.5 + Math.random() * 1.3,
     color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-    size: 6 + Math.random() * 6,
+    size: 7 + Math.random() * 7,
     rotate: Math.random() * 360,
+    drift: (Math.random() - 0.5) * 160,
   }))
 }
 
-/** 开播：prefers-reduced-motion 或素材不足时直接出结果卡 */
+let openTimer = 0
+let doneTimer = 0
+function clearTimers(): void {
+  if (openTimer) clearTimeout(openTimer)
+  if (doneTimer) clearTimeout(doneTimer)
+  openTimer = 0
+  doneTimer = 0
+}
+onBeforeUnmount(clearTimers)
+
+/** 开播：红包浮动 0.9s → 开盒 0.35s → 结果卡；reduced-motion 直接出结果卡 */
 function start(): void {
+  clearTimers()
+  confetti.value = []
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (reduced || reelItems.value.length < 3) {
+  if (reduced) {
     phase.value = 'done'
     makeConfetti()
     return
   }
-  phase.value = 'rolling'
-  offset.value = 0
-  // 减速滚动：总时长 2.5s，用 rAF 逐步收敛步长
-  const DURATION = 2500
-  const startAt = performance.now()
-  const rowH = 44
-  const step = () => {
-    const t = Math.min(1, (performance.now() - startAt) / DURATION)
-    // easeOutQuart：起步快、结尾缓停
-    const eased = 1 - Math.pow(1 - t, 4)
-    offset.value = eased * 1400 + t * 60
-    if (t < 1) {
-      rafId = requestAnimationFrame(step)
-    } else {
-      stopAtTarget()
-    }
-  }
-  rafId = requestAnimationFrame(step)
+  phase.value = 'idle'
+  // 开盒：红包轻微上抬 → 封口条断开、上下两半分离、金光迸发
+  openTimer = window.setTimeout(() => {
+    phase.value = 'opening'
+    makeConfetti()
+    // 开盒动作完成后切结果卡（任务卡从盒中弹出）
+    doneTimer = window.setTimeout(() => {
+      phase.value = 'done'
+    }, 520)
+  }, 900)
 }
 
-/** 停在与抽中标题对齐的位置：把素材轮播成「…结果…」再滚到中点 */
-function stopAtTarget(): void {
-  // 把结果标题放进滚动序列中点，最终窗口停在该行
-  const list = reelItems.value
-  const mid = Math.floor(list.length / 2)
-  reelItems.value = [...list.slice(0, mid), props.result.title, ...list.slice(mid)]
-  offset.value = 0
-  // 静止对齐：窗口显示第 mid 行（滚动容器 translateY = -mid * rowH）
-  offsetTarget.value = mid * ROW_H
-  phase.value = 'done'
-  makeConfetti()
+function onAgain(): void {
+  // 交给父组件重新抽奖；成功后父组件会换 result 并重新 start
+  emit('again')
 }
 
-const ROW_H = 44
-const offsetTarget = ref(0)
-
-let rafId = 0
-onBeforeUnmount(() => {
-  if (rafId) {
-    cancelAnimationFrame(rafId)
-  }
-})
-
-/** 由父组件在打开前喂素材（任务池当前标题；失败时给占位词） */
-function feed(items: string[]): void {
-  reelItems.value = items.length >= 3 ? items : ['品质保障', '使命必达', '好运连连', '一次通过', '顺利上线']
-}
-
-function onConfirm(): void {
+function onClose(): void {
   visible.value = false
-  emit('confirm')
+  emit('close')
 }
 
-defineExpose({ feed, start })
+defineExpose({ start })
 
 const priorityClass = computed(() => DEV_PRIORITY_CLASS[(props.result.priority as never) in DEV_PRIORITY_CLASS ? (props.result.priority as keyof typeof DEV_PRIORITY_CLASS) : '中'])
 </script>
@@ -119,67 +98,71 @@ const priorityClass = computed(() => DEV_PRIORITY_CLASS[(props.result.priority a
 <template>
   <el-dialog
     v-model="visible"
-    width="480px"
+    width="440px"
     align-center
     append-to-body
     :show-close="phase === 'done'"
     :close-on-click-modal="false"
     class="draw-dialog"
+    @closed="clearTimers"
   >
     <template #header>
-      <span class="draw-dialog__title">{{ phase === 'rolling' ? '任务抽取中…' : '🎉 恭喜抽中' }}</span>
+      <span class="draw-dialog__title">{{ phase === 'done' ? '🎉 恭喜抽中任务' : '准备开红包…' }}</span>
     </template>
 
     <div class="draw">
-      <!-- 滚动阶段：老虎机窗口 -->
-      <div v-if="phase === 'rolling'" class="draw__reel" aria-hidden="true">
-        <div class="draw__reel-mask" />
-        <div class="draw__reel-track" :style="{ transform: `translateY(-${offset}px)` }">
-          <div v-for="(t, i) in reelItems.concat(reelItems)" :key="i" class="draw__reel-row" :style="{ height: ROW_H + 'px' }">
-            {{ t }}
-          </div>
-        </div>
-        <div class="draw__reel-cursor" />
+      <!-- 彩带层（开盒后出现，覆盖全弹窗） -->
+      <div v-if="phase !== 'idle'" class="draw__confetti" aria-hidden="true">
+        <span
+          v-for="c in confetti"
+          :key="c.id"
+          class="draw__confetti-piece"
+          :style="{
+            left: c.left + '%',
+            background: c.color,
+            width: c.size + 'px',
+            height: c.size * 0.45 + 'px',
+            animationDelay: c.delay + 's',
+            animationDuration: c.duration + 's',
+            '--drift': c.drift + 'px',
+          }"
+        />
       </div>
 
-      <!-- 结果阶段 -->
-      <template v-else>
-        <div class="draw__confetti" aria-hidden="true">
-          <span
-            v-for="c in confetti"
-            :key="c.id"
-            class="draw__confetti-piece"
-            :style="{
-              left: c.left + '%',
-              background: c.color,
-              width: c.size + 'px',
-              height: c.size * 0.4 + 'px',
-              animationDelay: c.delay + 's',
-              animationDuration: c.duration + 's',
-              transform: `rotate(${c.rotate}deg)`,
-            }"
-          />
+      <!-- 阶段 a：红包浮动（轻微上下 + 封口微光） -->
+      <div v-if="phase === 'idle'" class="draw__hongbao" aria-hidden="true">
+        <div class="draw__hongbao-body">
+          <span class="draw__hongbao-flap" />
+          <span class="draw__hongbao-seal">開</span>
+          <span class="draw__hongbao-glow" />
         </div>
+        <div class="draw__hongbao-hint">好运马上揭晓…</div>
+      </div>
 
-        <div class="draw__result">
-          <div class="draw__result-title">{{ result.title }}</div>
-          <div class="draw__result-meta">
-            <span class="draw__result-no">{{ result.reqNo }}</span>
-            <span :class="priorityClass">{{ result.priority }}</span>
-            <span v-if="result.moduleName" class="draw__result-module">{{ result.moduleName }}</span>
-          </div>
-          <div class="draw__result-plan">预计上线：{{ result.planReleaseDate || '—' }}</div>
+      <!-- 阶段 b：开盒瞬间（上下两半分离 + 金光） -->
+      <div v-else-if="phase === 'opening'" class="draw__opening" aria-hidden="true">
+        <span class="draw__flash" />
+        <div class="draw__hongbao-top" />
+        <div class="draw__hongbao-bottom" />
+      </div>
+
+      <!-- 阶段 c：结果卡（从红包位置弹出放大） -->
+      <div v-else class="draw__result">
+        <div class="draw__result-title">{{ result.title }}</div>
+        <div class="draw__result-meta">
+          <span class="draw__result-no">{{ result.reqNo }}</span>
+          <span :class="priorityClass">{{ result.priority }}</span>
+          <span v-if="result.moduleName" class="draw__result-module">{{ result.moduleName }}</span>
         </div>
-      </template>
+        <div class="draw__result-plan">预计上线：{{ result.planReleaseDate || '—' }}</div>
+        <div class="draw__result-note">任务已进入你的开发中心，可以直接开工</div>
+      </div>
     </div>
 
     <template #footer>
-      <template v-if="phase === 'rolling'">
-        <el-button disabled>抽取中…</el-button>
-      </template>
-      <template v-else>
-        <el-button @click="visible = false">先看看</el-button>
-        <el-button type="primary" @click="onConfirm">开始开发</el-button>
+      <template v-if="phase === 'done'">
+        <el-button type="primary" plain @click="onAgain">🎲 再抽一个</el-button>
+        <el-button type="primary" @click="onClose">关 闭</el-button>
       </template>
     </template>
   </el-dialog>
@@ -192,81 +175,167 @@ const priorityClass = computed(() => DEV_PRIORITY_CLASS[(props.result.priority a
 
 .draw {
   position: relative;
-  min-height: 150px;
+  min-height: 240px;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-/* —— 滚动窗口（老虎机） —— */
-.draw__reel {
-  position: relative;
-  width: 100%;
-  height: 132px; /* 3 行可见 */
   overflow: hidden;
-  border-radius: 10px;
-  background: var(--color-bg-secondary, #f6f7fb);
 }
 
-.draw__reel-mask {
+/* —— 阶段 a：红包 —— */
+.draw__hongbao {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  animation: hb-float 1.6s ease-in-out infinite;
+}
+
+@keyframes hb-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+.draw__hongbao-body {
+  position: relative;
+  width: 132px;
+  height: 168px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #e5484d 0%, #d93036 55%, #b62429 100%);
+  box-shadow: 0 12px 28px rgba(217, 48, 54, 0.35), inset 0 2px 6px rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+/* 封口条：金色横带 + 「開」字圆章 */
+.draw__hongbao-flap {
   position: absolute;
-  inset: 0;
-  background: linear-gradient(to bottom, var(--color-bg-secondary, #f6f7fb) 0%, transparent 22%, transparent 78%, var(--color-bg-secondary, #f6f7fb) 100%);
-  pointer-events: none;
+  left: 0;
+  right: 0;
+  top: 52px;
+  height: 12px;
+  background: linear-gradient(to bottom, #ffd700, #f2c14e);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.draw__hongbao-seal {
+  position: absolute;
+  left: 50%;
+  top: 58px;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #ffe27a, #f2c14e 70%);
+  color: #b62429;
+  font-size: 20px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
+}
+
+/* 封口微光扫过 */
+.draw__hongbao-glow {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 46px;
+  background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.35) 50%, transparent 100%);
+  animation: hb-shine 1.6s linear infinite;
+}
+
+@keyframes hb-shine {
+  from { left: -60px; }
+  to { left: 140px; }
+}
+
+.draw__hongbao-hint {
+  font-size: 13px;
+  color: var(--color-text-secondary, #8a90a6);
+}
+
+/* —— 阶段 b：开盒 —— */
+.draw__opening {
+  position: relative;
+  width: 132px;
+  height: 168px;
+}
+
+/* 金光迸发：中心亮斑快速放大消隐 */
+.draw__flash {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 224, 130, 0.95) 0%, rgba(255, 215, 0, 0.5) 40%, transparent 70%);
+  animation: hb-flash 0.5s ease-out forwards;
   z-index: 2;
 }
 
-.draw__reel-track {
-  will-change: transform;
+@keyframes hb-flash {
+  0% { transform: translate(-50%, -50%) scale(0.4); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(7); opacity: 0; }
 }
 
-.draw__reel-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 15px;
-  color: var(--color-text-secondary, #8a90a6);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 0 18px;
-}
-
-.draw__reel-cursor {
+.draw__hongbao-top,
+.draw__hongbao-bottom {
   position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 50%;
-  height: 44px;
-  transform: translateY(-50%);
-  border: 2px solid var(--color-primary, #6a7bff);
-  border-radius: 8px;
-  pointer-events: none;
-  z-index: 3;
+  left: 0;
+  width: 132px;
+  background: linear-gradient(160deg, #e5484d, #b62429);
+  animation-duration: 0.55s;
+  animation-timing-function: cubic-bezier(0.3, 0.6, 0.4, 1);
+  animation-fill-mode: forwards;
 }
 
-/* —— 结果卡 —— */
+.draw__hongbao-top {
+  top: 0;
+  height: 70px;
+  border-radius: 14px 14px 0 0;
+  animation-name: hb-top-fly;
+}
+
+.draw__hongbao-bottom {
+  top: 70px;
+  height: 98px;
+  border-radius: 0 0 14px 14px;
+  animation-name: hb-bottom-drop;
+}
+
+@keyframes hb-top-fly {
+  to { transform: translateY(-70px) rotate(-9deg); opacity: 0; }
+}
+
+@keyframes hb-bottom-drop {
+  to { transform: translateY(80px) rotate(4deg); opacity: 0; }
+}
+
+/* —— 阶段 c：结果卡 —— */
 .draw__result {
   position: relative;
   z-index: 2;
   text-align: center;
-  padding: 8px 0 4px;
-  animation: draw-pop 0.45s cubic-bezier(0.22, 1.4, 0.36, 1);
+  padding: 12px 0 6px;
+  animation: draw-pop 0.5s cubic-bezier(0.22, 1.4, 0.36, 1);
 }
 
 @keyframes draw-pop {
   from {
-    transform: scale(0.6);
+    transform: translateY(26px) scale(0.5);
     opacity: 0;
   }
   to {
-    transform: scale(1);
+    transform: translateY(0) scale(1);
     opacity: 1;
   }
 }
 
 .draw__result-title {
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--color-text, #2b2f3e);
   margin-bottom: 10px;
@@ -296,36 +365,46 @@ const priorityClass = computed(() => DEV_PRIORITY_CLASS[(props.result.priority a
   color: var(--color-text-secondary, #8a90a6);
 }
 
-/* —— 彩带粒子 —— */
+.draw__result-note {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #8a90a6);
+  opacity: 0.85;
+}
+
+/* —— 彩带 —— */
 .draw__confetti {
   position: absolute;
-  inset: -40px 0 0 0;
+  inset: -30px 0 0 0;
   overflow: hidden;
   pointer-events: none;
-  z-index: 1;
+  z-index: 3;
 }
 
 .draw__confetti-piece {
   position: absolute;
-  top: -12px;
+  top: -14px;
   border-radius: 2px;
   animation: confetti-fall linear forwards;
 }
 
 @keyframes confetti-fall {
   0% {
-    transform: translateY(0) rotate(0deg);
+    transform: translate(0, 0) rotate(0deg);
     opacity: 1;
   }
   100% {
-    transform: translateY(320px) rotate(540deg);
+    transform: translate(var(--drift, 0px), 340px) rotate(560deg);
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .draw__hongbao,
+  .draw__hongbao-glow,
   .draw__result,
-  .draw__confetti-piece {
+  .draw__confetti-piece,
+  .draw__flash {
     animation: none;
   }
 }

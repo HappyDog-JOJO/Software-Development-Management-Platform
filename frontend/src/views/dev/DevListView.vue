@@ -505,29 +505,25 @@ const syncableSelected = computed(() =>
 /** 可批量开发完成的行：开发中心状态 */
 const devDoneSelected = computed(() => selectedRows.value.filter((r) => r.status === '开发中心'))
 
-/* —— 领取任务（抽奖）：先调接口确定结果，成功后开滚动动画 —— */
+/* —— 领取任务（抽奖）：先调接口确定结果，成功后开红包动画 —— */
 const drawing = ref(false)
 const drawVisible = ref(false)
 const drawResult = ref<DrawTaskResult | null>(null)
 const drawDialogRef = ref<InstanceType<typeof DevDrawDialog> | null>(null)
 
+/** 抽奖核心：调接口 → 换结果 → 开弹窗播动画（按钮点击与「再抽一个」共用） */
+async function drawOnce(): Promise<void> {
+  drawResult.value = await drawTaskDevRequest()
+  drawVisible.value = true
+  await nextTick()
+  drawDialogRef.value?.start()
+}
+
 async function onDrawTask(): Promise<void> {
   drawing.value = true
   try {
     // 1) 服务端先确定结果（优先级层先派完再轮下一层、层内随机）；无任务直接报错不开动画
-    drawResult.value = await drawTaskDevRequest()
-    // 2) 喂滚动素材：任务池当前标题（静默拉取，失败用组件内置占位词）
-    const titles: string[] = []
-    try {
-      const pool = await fetchDevRequests({ status: '需求池', planState: 'scheduled', pageSize: 20 } as DevQuery)
-      titles.push(...pool.items.filter((r) => r.id !== drawResult.value?.id).map((r) => r.title))
-    } catch {
-      /* 素材拉取失败不影响抽奖，走占位词 */
-    }
-    drawVisible.value = true
-    await nextTick()
-    drawDialogRef.value?.feed(titles)
-    drawDialogRef.value?.start()
+    await drawOnce()
   } catch {
     /* 错误提示由请求层统一弹出（如「任务池当前没有可领取的任务」） */
   } finally {
@@ -535,8 +531,19 @@ async function onDrawTask(): Promise<void> {
   }
 }
 
-function onDrawConfirm(): void {
-  // 领取成功 → 刷新列表（新任务已进入开发中心，「我的任务」口径也能看到）
+/** 结果卡「再抽一个」：重新抽奖并重播动画；无任务时请求层报错，弹窗停在当前结果卡 */
+async function onDrawAgain(): Promise<void> {
+  try {
+    await drawOnce()
+    // 领取已生效 → 静默刷新列表数据（不关弹窗，让用户继续抽或关闭）
+    void load()
+  } catch {
+    /* 抽不到新任务：提示已由请求层弹出，弹窗保持当前结果卡 */
+  }
+}
+
+/** 结果卡「关闭」：领取已生效，刷新列表 */
+function onDrawClose(): void {
   void load()
 }
 function onBatchSync(): void {
@@ -1300,6 +1307,15 @@ watch(
     <div class="moon-card moon-card--tight">
       <div class="toolbar toolbar--actions-only">
         <div class="toolbar__actions">
+          <!-- 开发中心：领取任务（抽奖分配）——最高频动作，固定在最左 + 大按钮突出 -->
+          <el-button
+            v-if="isBattleStage && canDevReq(auth.roles)"
+            class="draw-btn"
+            type="primary"
+            size="large"
+            :loading="drawing"
+            @click="onDrawTask"
+          ><span class="draw-btn__icon" aria-hidden="true">🧧</span>领取任务</el-button>
           <!-- 开发中心快捷筛选：我的任务（默认）/ 全部任务；负责人按当前登录用户姓名匹配 -->
           <el-radio-group
             v-if="showBattleScope"
@@ -1341,13 +1357,6 @@ watch(
             :loading="poolExporting"
             @click="onExportPool"
           >导出 Excel</el-button>
-          <!-- 开发中心：领取任务（抽奖分配，结果由服务端确定；开发工程师/管理员） -->
-          <el-button
-            v-if="isBattleStage && canDevReq(auth.roles)"
-            type="primary"
-            :loading="drawing"
-            @click="onDrawTask"
-          >领取任务</el-button>
           <!-- 开发中心：批量同步任务到 PingCode（弹窗填写关键字段） -->
           <el-button
             v-if="isBattleStage"
@@ -1610,13 +1619,14 @@ watch(
       @done="onSyncDone"
     />
 
-    <!-- 领取任务 · 滚动抽奖机：结果已在点按钮时由服务端确定，这里只做展示 -->
+    <!-- 领取任务 · 红包开箱抽奖：结果已在点按钮时由服务端确定，这里只做展示 -->
     <DevDrawDialog
       v-if="drawResult"
       ref="drawDialogRef"
       v-model="drawVisible"
       :result="drawResult"
-      @confirm="onDrawConfirm"
+      @again="onDrawAgain"
+      @close="onDrawClose"
     />
 
     <!-- 开发中心「指定负责人」：选 PingCode 成员，留空保存 = 清除负责人 -->
@@ -1684,6 +1694,32 @@ watch(
 </template>
 
 <style scoped>
+/* 领取任务：最高频动作，大按钮 + 🧧 图标 + 呼吸光晕，与普通按钮拉开层次 */
+.draw-btn {
+  font-weight: 700;
+  border-radius: 10px;
+  padding-left: 14px;
+  padding-right: 16px;
+  animation: pulse-glow 2.4s ease-in-out infinite;
+}
+
+.draw-btn__icon {
+  margin-right: 6px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(106, 123, 255, 0.45); }
+  50% { box-shadow: 0 0 0 8px rgba(106, 123, 255, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draw-btn {
+    animation: none;
+  }
+}
+
 /* 负责人：可点修改的单元格（悬停变主色 + 下划线，提示可点） */
 .assignee-edit {
   cursor: pointer;
