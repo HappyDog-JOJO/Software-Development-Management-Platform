@@ -1305,7 +1305,8 @@ watch(
 
     <!-- 表格 -->
     <div class="moon-card moon-card--tight">
-      <div class="toolbar toolbar--actions-only">
+      <div class="toolbar toolbar--split">
+        <!-- 左栏：领取任务（开发中心最高频动作，与表格左对齐） -->
         <div class="toolbar__actions">
           <!-- 开发中心：领取任务（抽奖分配）——最高频动作，固定在最左 + 大按钮突出 -->
           <el-button
@@ -1316,6 +1317,9 @@ watch(
             :loading="drawing"
             @click="onDrawTask"
           ><span class="draw-btn__icon" aria-hidden="true">🧧</span>领取任务</el-button>
+        </div>
+        <!-- 右栏：口径切换 / 批量动作 / 列配置 / 刷新 -->
+        <div class="toolbar__actions">
           <!-- 开发中心快捷筛选：我的任务（默认）/ 全部任务；负责人按当前登录用户姓名匹配 -->
           <el-radio-group
             v-if="showBattleScope"

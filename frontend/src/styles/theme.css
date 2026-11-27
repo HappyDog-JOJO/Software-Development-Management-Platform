@@ -560,6 +560,11 @@ a {
   justify-content: flex-end;
 }
 
+/* 左右两栏：左栏放最高频动作（如「领取任务」，与表格左对齐），右栏收其余操作 */
+.toolbar--split {
+  justify-content: space-between;
+}
+
 .toolbar__meta {
   font-size: 14px;
   color: var(--color-text-secondary);
