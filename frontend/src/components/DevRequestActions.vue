@@ -3,11 +3,10 @@
  * 需求操作组件：按「角色 + 需求状态」动态渲染操作按钮与弹窗。
  * 列表页与详情页共用；操作成功后 emit('refresh') 让父级重新拉数据。
  * 覆盖动作：评审通过（备注选填，可写验收标准/范围说明）/ 待定（备注必填，暂留评审池）/ 驳回（备注必填；误驳可由管理员撤回）、
- *           开发（任务池 → 开发中心）、发布上线（开发中心，开发工程师/管理员）、
- *           修改/删除（提交人本人或管理员，仅评审池）。
+ *           开发（任务池 → 开发中心，仅管理员指定）、领取任务（开发中心抽奖，见 DevDrawDialog）、
+ *           开发完成（开发中心 → 验收中心，开发工程师/管理员）、上线（验收中心 → 发布上线终态）、
+ *           修改/删除（提交人本人评审池 / 管理员未发布上线全部）。
  * link：列表内传 true → 文字按钮（与各列表页操作列一致）；详情页不传 → 实心按钮。
- * 说明：原「设计中心」环节已移除——需求池不再经产品经理「认领设计」，改由开发工程师/管理员
- *       点「开发」直接进入开发中心；因此不再有「提交设计」弹窗。
  */
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -16,6 +15,7 @@ import { useDictStore } from '@/stores/dict'
 import {
   battlePublishDevRequest,
   deleteDevRequest,
+  devDoneDevRequest,
   developDevRequest,
   getDevRequest,
   reviewDevRequest,
@@ -59,21 +59,26 @@ const showReview = computed(
   () => props.req.status === '评审池' && canReviewReq(auth.user?.roles),
 )
 /**
- * 开发（认领开发）：开发工程师 / 管理员 —— 点击直接进入开发中心。
- * 只有已在「排期池」排期的需求才在任务池里可领；需求池（未排期）不再出现「开发」按钮，
+ * 开发（任务池指定开发进入开发中心）：仅管理员。
+ * 普通开发工程师不再自行挑任务，改为在开发中心「领取任务」（抽奖，见 DevDrawDialog）。
+ * 只有已在「排期池」排期的需求才在任务池里可指定；需求池（未排期）不出现该按钮，
  * 与后端 devreqs/develop 的校验保持一致。
  */
 const showDevelop = computed(
   () =>
     props.req.status === '需求池' &&
     !!props.req.planReleaseDate &&
-    canDevReq(auth.user?.roles),
+    admin.value,
 )
-/** 开发中心发布上线：开发工程师 或 管理员 */
-const showBattlePublish = computed(
+/** 开发中心「开发完成」：送入验收中心（开发工程师 或 管理员） */
+const showDevDone = computed(
   () => props.req.status === '开发中心' && canDevReq(auth.user?.roles),
 )
-/** 同步任务到 PingCode：与发布上线同权限（开发工程师/管理员），仅开发中心且尚未同步。
+/** 验收中心「上线」：正式发布（开发工程师 或 管理员） */
+const showAcceptPublish = computed(
+  () => props.req.status === '验收中心' && canDevReq(auth.user?.roles),
+)
+/** 同步任务到 PingCode：与开发完成同权限（开发工程师/管理员），仅开发中心且尚未同步。
  *  同步成功后操作栏不再显示同步相关内容（任务编号与链接由列表「PingCode」列承载）。 */
 const showSyncTask = computed(
   () =>
@@ -81,18 +86,26 @@ const showSyncTask = computed(
     canDevReq(auth.user?.roles) &&
     !props.req.pingcodeTaskId,
 )
-/** 修改/删除：提交人本人（自己的）/ 管理员（全部），仅评审池阶段（评审开始后不可改删） */
+/**
+ * 修改/删除：管理员可删「未发布上线」的全部（含已驳回/已取消）；提交人本人仅限自己的评审池需求。
+ * （v2.24.0 放宽：此前仅评审池可删；发布上线终态始终不可删——历史成果留痕。）
+ */
 const showEdit = computed(
   () => props.req.status === '评审池' && (admin.value || isSubmitter.value),
 )
-const showDelete = showEdit
+const showDelete = computed(
+  () =>
+    (admin.value && props.req.status !== '发布上线') ||
+    (isSubmitter.value && props.req.status === '评审池'),
+)
 
 /* —— 撤回（仅管理员）：把处理进度退回上一步（正向流程退一步；已驳回可撤销回到评审池；已取消不可撤回） —— */
 /** 当前状态 → 撤回后退回的目标环节（不在映射内表示不可撤回） */
 const WITHDRAW_TARGET: Partial<Record<DevStatus, DevStatus>> = {
   需求池: '评审池',
   开发中心: '需求池',
-  已上线: '开发中心',
+  验收中心: '开发中心',
+  发布上线: '验收中心',
   已驳回: '评审池',
 }
 const withdrawTarget = computed(() => WITHDRAW_TARGET[props.req.status])
@@ -102,7 +115,8 @@ const hasActions = computed(
   () =>
     showReview.value ||
     showDevelop.value ||
-    showBattlePublish.value ||
+    showDevDone.value ||
+    showAcceptPublish.value ||
     showSyncTask.value ||
     showEdit.value ||
     showWithdraw.value,
@@ -113,14 +127,14 @@ const busy = ref(false)
 
 async function onDevelop(): Promise<void> {
   await ElMessageBox.confirm(
-    `确定开发需求「${props.req.title}」吗？确认后需求进入开发中心。`,
-    '开发需求',
-    { confirmButtonText: '开发', cancelButtonText: '取消', type: 'info' },
+    `确定将需求「${props.req.title}」指定给开发吗？确认后进入开发中心。`,
+    '指定开发',
+    { confirmButtonText: '确定', cancelButtonText: '取消', type: 'info' },
   )
   busy.value = true
   try {
     await developDevRequest(props.req.id)
-    ElMessage.success('已进入开发中心，开始开发吧')
+    ElMessage.success('已进入开发中心')
     emit('refresh')
   } finally {
     busy.value = false
@@ -128,8 +142,12 @@ async function onDevelop(): Promise<void> {
 }
 
 async function onDelete(): Promise<void> {
+  // 已同步到 PingCode：删除会一并删除工作项（删失败则整个删除中止）
+  const pcHint = props.req.pingcodeTaskId
+    ? `该需求已同步到 PingCode（${props.req.pingcodeTaskNo || '工作项'}），删除会一并删除该 PingCode 工作项（不可恢复）。`
+    : ''
   await ElMessageBox.confirm(
-    `确定删除需求「${props.req.title}」吗？附件会一并删除，且无法恢复。`,
+    `确定删除需求「${props.req.title}」吗？附件会一并删除，且无法恢复。${pcHint}`,
     '删除需求',
     { confirmButtonText: '确定删除', cancelButtonText: '再想想', type: 'warning' },
   )
@@ -288,7 +306,7 @@ async function onRejectSubmit(): Promise<void> {
 async function onWithdraw(): Promise<void> {
   const target = withdrawTarget.value
   if (!target) return
-  // 已同步到 PingCode：已上线 → 开发中心只退本地进度（工作项保留）；其它环节会一并删除（不可恢复）
+  // 已同步到 PingCode：发布上线 → 验收中心 / 验收中心 → 开发中心 只退本地进度（工作项保留）；其它环节会一并删除（不可恢复）
   const pcHint = props.req.pingcodeTaskId
     ? target === '开发中心'
       ? `该需求已同步到 PingCode（${props.req.pingcodeTaskNo || '工作项'}），撤回只退回本地进度，PingCode 工作项会保留、不会删除。`
@@ -320,12 +338,29 @@ async function onWithdraw(): Promise<void> {
   }
 }
 
-/* —— 发布上线（开发中心 → 已上线；开发工程师或管理员） —— */
-async function onBattlePublish(): Promise<void> {
+/* —— 开发完成（开发中心 → 验收中心；开发工程师或管理员） —— */
+async function onDevDone(): Promise<void> {
   await ElMessageBox.confirm(
-    `确定将「${props.req.title}」发布上线吗？发布后立即上线并记录上线时间；如误操作，管理员可在「发布上线」列表点「撤回」退回开发中心。`,
+    `确定将「${props.req.title}」提交开发完成吗？提交后进入「验收中心」，验收通过点「上线」即正式发布。`,
+    '开发完成',
+    { confirmButtonText: '确定完成', cancelButtonText: '取消', type: 'info' },
+  )
+  busy.value = true
+  try {
+    await devDoneDevRequest([props.req.id])
+    ElMessage.success('已提交开发完成，进入验收中心')
+    emit('refresh')
+  } finally {
+    busy.value = false
+  }
+}
+
+/* —— 上线（验收中心 → 发布上线终态；开发工程师或管理员） —— */
+async function onAcceptPublish(): Promise<void> {
+  await ElMessageBox.confirm(
+    `确定将「${props.req.title}」发布上线吗？上线后立即生效并记录上线时间；如误操作，管理员可在「发布上线」列表点「撤回」退回验收中心。`,
     '发布上线',
-    { confirmButtonText: '确定发布', cancelButtonText: '取消', type: 'warning' },
+    { confirmButtonText: '确定上线', cancelButtonText: '取消', type: 'warning' },
   )
   busy.value = true
   try {
@@ -367,18 +402,21 @@ const syncDefaultDescription = computed(() => {
       <el-button v-bind="btnDanger" @click="openReview('reject')">驳回</el-button>
     </template>
 
-    <!-- 任务池（已排期需求）：开发（开发工程师/管理员；点击直接进入开发中心） -->
+    <!-- 任务池（已排期需求）：开发（仅管理员指定；开发工程师请到开发中心「领取任务」抽奖） -->
     <el-button v-if="showDevelop" v-bind="btnPrimary" :loading="busy" @click="onDevelop">开发</el-button>
 
-    <!-- 开发中心：发布上线（立即上线，记录上线时间） -->
-    <el-button v-if="showBattlePublish" v-bind="btnPrimary" :loading="busy" @click="onBattlePublish">发布上线</el-button>
+    <!-- 开发中心：开发完成（进入验收中心，验收通过后点「上线」正式发布） -->
+    <el-button v-if="showDevDone" v-bind="btnPrimary" :loading="busy" @click="onDevDone">开发完成</el-button>
+
+    <!-- 验收中心：上线（正式发布，状态变为「发布上线」终态） -->
+    <el-button v-if="showAcceptPublish" v-bind="btnPrimary" :loading="busy" @click="onAcceptPublish">上线</el-button>
 
     <!-- 开发中心：同步任务到 PingCode（仅未同步时显示按钮；同步成功后操作栏不再显示相关内容） -->
     <el-button v-if="showSyncTask" v-bind="btnPrimary" :loading="busy" @click="onSyncTask">同步任务</el-button>
-    <!-- 修改 / 删除（评审前；提交人本人或管理员） -->
+    <!-- 修改 / 删除（提交人本人限评审池；管理员可删未发布上线的全部） -->
     <el-button v-if="showEdit" v-bind="btnPrimary" @click="openEdit">修改</el-button>
     <el-button v-if="showDelete" v-bind="btnDanger" :loading="busy" @click="onDelete">删除</el-button>
-    <!-- 撤回（仅管理员）：退回上一步（需求池→评审池 / 开发中心→需求池 / 已上线→开发中心 / 已驳回→评审池） -->
+    <!-- 撤回（仅管理员）：退回上一步（需求池→评审池 / 开发中心→需求池 / 验收中心→开发中心 / 发布上线→验收中心 / 已驳回→评审池） -->
     <el-button v-if="showWithdraw" v-bind="btnDanger" :loading="busy" @click="onWithdraw">撤回</el-button>
 
     <el-dialog

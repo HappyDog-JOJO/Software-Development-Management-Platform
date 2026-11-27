@@ -135,6 +135,10 @@ $routes = [
     'devreqs/schedule-set' => [['POST'], 'devreqs.php', 'qly_api_devreqs_schedule_set'],
     'devreqs/insert-task' => [['POST'], 'devreqs.php', 'qly_api_devreqs_insert_task'],
     'devreqs/develop' => [['POST'], 'devreqs.php', 'qly_api_devreqs_develop'],
+    // 抽奖领任务（开发中心；按优先级层先派完再轮下一层，层内随机）
+    'devreqs/draw-task' => [['POST'], 'devreqs.php', 'qly_api_devreqs_draw_task'],
+    // 开发完成（开发中心 → 验收中心；开发工程师/管理员，可批量）
+    'devreqs/dev-done' => [['POST'], 'devreqs.php', 'qly_api_devreqs_dev_done'],
     'devreqs/battle-publish' => [['POST'], 'devreqs.php', 'qly_api_devreqs_battle_publish'],
     'devreqs/withdraw' => [['POST'], 'devreqs.php', 'qly_api_devreqs_withdraw'],
     // 需求流转备注（人工留言，时间线沟通用）

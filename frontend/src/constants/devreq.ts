@@ -3,17 +3,26 @@
 import type { DevPriority, DevStatus } from '@/types'
 
 /** 主流程四站（时间线顺序；已驳回/已取消为分支终态） */
-export const DEV_STAGES: DevStatus[] = ['评审池', '需求池', '开发中心', '已上线']
+export const DEV_STAGES: DevStatus[] = ['评审池', '需求池', '开发中心', '发布上线']
 
 /**
- * 流转六站（时间线顺序）：评审池 → 需求池（等排期）→ 排期池（已定上线时间）
- * → 任务池（等开发领任务）→ 开发中心 → 已上线。
+ * 流转七站（时间线顺序）：评审池 → 需求池（等排期）→ 排期池（已定上线时间）
+ * → 任务池（等领取）→ 开发中心（开发/领取任务）→ 验收中心（验收）→ 发布上线（终态）。
  *
  * 说明：排期池与任务池展示的是同一批「已排期」需求的两个视角
  * （排期池管上线时间，任务池给开发领任务），因此列表状态显示为「任务池」，
  * 「排期池」作为流程中的动作站点出现在详情页轨道上。
+ * 「发布上线」即终态：验收中心点「上线」后需求处于该状态，不再有其它节点。
  */
-export const DEV_FLOW_STAGES = ['评审池', '需求池', '排期池', '任务池', '开发中心', '已上线'] as const
+export const DEV_FLOW_STAGES = [
+  '评审池',
+  '需求池',
+  '排期池',
+  '任务池',
+  '开发中心',
+  '验收中心',
+  '发布上线',
+] as const
 
 /** 流转站点名（含分支终态与历史状态） */
 export type DevFlowStage = (typeof DEV_FLOW_STAGES)[number] | '待发布' | '已驳回' | '已取消'
@@ -21,13 +30,17 @@ export type DevFlowStage = (typeof DEV_FLOW_STAGES)[number] | '待发布' | '已
 /**
  * 需求当前在第几站（-1 = 已取消，不展示轨道；已驳回停在第 0 站）。
  * 判据：需求池里有预计上线时间 = 已排期 → 直接落在「任务池」，排期池视为已完成。
+ * 发布上线 = 最后一站（index 6）。
  */
 export function devFlowIndex(r: { status: DevStatus; planReleaseDate?: string | null }): number {
   if (r.status === '已取消') return -1
   if (r.status === '已驳回' || r.status === '评审池') return 0
   if (r.status === '需求池') return r.planReleaseDate ? 3 : 1
-  if (r.status === '开发中心' || r.status === '待发布') return 4
-  if (r.status === '已上线') return 5
+  if (r.status === '开发中心') return 4
+  if (r.status === '验收中心') return 5
+  if (r.status === '发布上线') return 6
+  // 历史状态（待发布）按已到验收中心处理，避免轨道回退
+  if (r.status === '待发布') return 5
   return 0
 }
 
@@ -45,8 +58,9 @@ export const DEV_FLOW_CLASS: Record<DevFlowStage, string> = {
   排期池: 'pill pill--primary',
   任务池: 'pill pill--violet',
   开发中心: 'pill pill--pink',
+  验收中心: 'pill pill--violet',
   待发布: 'pill pill--primary',
-  已上线: 'pill pill--green',
+  发布上线: 'pill pill--green',
   已驳回: 'pill pill--red',
   已取消: 'pill pill--grey',
 }
@@ -58,8 +72,9 @@ export const DEV_FLOW_TAG: Record<DevFlowStage, DevTagType> = {
   排期池: 'primary',
   任务池: 'violet',
   开发中心: 'danger',
+  验收中心: 'violet',
   待发布: 'primary',
-  已上线: 'success',
+  发布上线: 'success',
   已驳回: 'danger',
   已取消: 'grey',
 }
@@ -69,7 +84,8 @@ export const DEV_STATUS_OPTIONS: DevStatus[] = [
   '评审池',
   '需求池',
   '开发中心',
-  '已上线',
+  '验收中心',
+  '发布上线',
   '已驳回',
   '已取消',
 ]
@@ -79,8 +95,9 @@ export const DEV_STATUS_CLASS: Record<DevStatus, string> = {
   评审池: 'pill pill--yellow',
   需求池: 'pill pill--primary',
   开发中心: 'pill pill--pink',
+  验收中心: 'pill pill--violet',
   待发布: 'pill pill--primary',
-  已上线: 'pill pill--green',
+  发布上线: 'pill pill--green',
   已驳回: 'pill pill--red',
   已取消: 'pill pill--grey',
 }
@@ -93,8 +110,9 @@ export const DEV_STATUS_TAG: Record<DevStatus, DevTagType> = {
   评审池: 'warning',
   需求池: 'primary',
   开发中心: 'danger',
+  验收中心: 'violet',
   待发布: 'primary',
-  已上线: 'success',
+  发布上线: 'success',
   已驳回: 'danger',
   已取消: 'grey',
 }

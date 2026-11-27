@@ -36,6 +36,7 @@ function qly_page_catalog(): array
         ['key' => 'DevSchedule', 'title' => '排期池', 'group' => '开发管理'],
         ['key' => 'DevTaskPool', 'title' => '任务池', 'group' => '开发管理'],
         ['key' => 'DevBattle', 'title' => '开发中心', 'group' => '开发管理'],
+        ['key' => 'DevAccept', 'title' => '验收中心', 'group' => '开发管理'],
         ['key' => 'DevRelease', 'title' => '发布上线', 'group' => '开发管理'],
         // 销售分析
         ['key' => 'LossCreate', 'title' => '输单登记', 'group' => '销售分析'],
@@ -88,18 +89,18 @@ function qly_role_meta(): array
         ],
         QLY_ROLE_COMMITTEE => [
             'name' => QLY_ROLE_COMMITTEE,
-            'description' => '需求评审：评审池审批需求、需求池查看、任务池/开发中心跟踪进度，并在「发布上线」确认上线。',
-            'pages' => ['DevReviewPool', 'DevPool', 'DevTaskPool', 'DevBattle', 'DevRelease'],
+            'description' => '需求评审：评审池审批需求、需求池查看、任务池/开发中心/验收中心跟踪进度，并在「发布上线」确认上线。',
+            'pages' => ['DevReviewPool', 'DevPool', 'DevTaskPool', 'DevBattle', 'DevAccept', 'DevRelease'],
         ],
         QLY_ROLE_PM => [
             'name' => QLY_ROLE_PM,
-            'description' => '产品排期：需求池查看、排期池安排上线时间、任务池与开发中心跟踪进度（含指定负责人）。',
-            'pages' => ['DevPool', 'DevSchedule', 'DevTaskPool', 'DevBattle'],
+            'description' => '产品排期：需求池查看、排期池安排上线时间、任务池/开发中心/验收中心跟踪进度（含指定负责人）。',
+            'pages' => ['DevPool', 'DevSchedule', 'DevTaskPool', 'DevBattle', 'DevAccept'],
         ],
         QLY_ROLE_DEV => [
             'name' => QLY_ROLE_DEV,
-            'description' => '开发执行：需求池认领需求、任务池查看待开发任务、开发中心提交分支与发布。',
-            'pages' => ['DevPool', 'DevTaskPool', 'DevBattle'],
+            'description' => '开发执行：开发中心「领取任务」抽奖领需求、提交分支与开发完成，在验收中心发布上线。',
+            'pages' => ['DevPool', 'DevTaskPool', 'DevBattle', 'DevAccept'],
         ],
     ];
 }

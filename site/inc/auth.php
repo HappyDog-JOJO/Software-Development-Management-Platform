@@ -355,7 +355,7 @@ function qly_uid_has_role(int $uid, string $role): bool
 }
 
 /** 需求单条可见范围（与 qly_devreq_scope_where 保持同源）：
- * 评审委员/管理员全量；开发工程师可见需求池（待开发）与开发中心（自己可发布）；
+ * 评审委员/管理员全量；开发工程师可见需求池（待开发）、开发中心与验收中心（自己可发布）；
  * 销售员之间互通（能看其他销售员提的需求，避免重复提交，但只能改自己的）；
  * 提交人可见自己的。 */
 function qly_devreq_visible(array $user, array $r): bool
@@ -373,12 +373,12 @@ function qly_devreq_visible(array $user, array $r): bool
         return true;
     }
     $status = (string) ($r['status'] ?? '');
-    // 开发工程师可见需求池（认领开发入口）+ 开发中心（发布上线入口）
-    if (in_array(QLY_ROLE_DEV, $roles, true) && in_array($status, ['需求池', '开发中心'], true)) {
+    // 开发工程师可见需求池（领取任务入口）+ 开发中心 + 验收中心；发布上线的成果对全员可见
+    if (in_array(QLY_ROLE_DEV, $roles, true) && in_array($status, ['需求池', '开发中心', '验收中心'], true)) {
         return true;
     }
-    // 已上线的成果对全员可见
-    if ($status === '已上线') {
+    // 发布上线的成果对全员可见
+    if ($status === '发布上线') {
         return true;
     }
     return false;
@@ -398,9 +398,9 @@ function qly_devreq_scope_where(array $user, string $alias = 'i'): array
     $conds = [
         "{$alias}.submitter_id = :__dv_u1",
     ];
-    // 开发工程师可见需求池 + 开发中心；已上线的成果对全员可见
+    // 开发工程师可见需求池 + 开发中心 + 验收中心；发布上线的成果对全员可见
     if ($isDev) {
-        $conds[] = "{$alias}.status IN ('需求池', '开发中心')";
+        $conds[] = "{$alias}.status IN ('需求池', '开发中心', '验收中心')";
     }
     // 销售员之间互通：能看所有销售员提交的需求（只读；改/删仍由 update/delete 限本人或管理员）
     $params = [':__dv_u1' => $uid];
@@ -409,7 +409,7 @@ function qly_devreq_scope_where(array $user, string $alias = 'i'): array
             . " WHERE FIND_IN_SET(:__dv_sales_role, REPLACE(`u2`.`roles`, ' ', '')) > 0)";
         $params[':__dv_sales_role'] = QLY_ROLE_SALES;
     }
-    $conds[] = "{$alias}.status = '已上线'";
+    $conds[] = "{$alias}.status = '发布上线'";
     $where = ' AND (' . implode(' OR ', $conds) . ')';
     return [$where, $params];
 }

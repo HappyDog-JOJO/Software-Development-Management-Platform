@@ -10,14 +10,14 @@
  * - 需求池支持导出 Excel：导出列跟随当前展示的列（列配置的显隐与顺序），范围跟随当前筛选
  * - 行内操作按角色与状态动态渲染（文字按钮），操作列固定在最右
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as XLSX from 'xlsx'
 import { useDictStore } from '@/stores/dict'
 import { useAuthStore } from '@/stores/auth'
-import { battlePublishDevRequest, developDevRequest, fetchDevBranches, fetchDevRequests, fetchPingcodeOptions, setDevRequestAssignee, setDevRequestBranch, setDevRequestPriority, setScheduleDate } from '@/api/devreq'
-import type { PingcodeOption } from '@/api/devreq'
+import { battlePublishDevRequest, devDoneDevRequest, drawTaskDevRequest, developDevRequest, fetchDevBranches, fetchDevRequests, fetchPingcodeOptions, setDevRequestAssignee, setDevRequestBranch, setDevRequestPriority, setScheduleDate } from '@/api/devreq'
+import type { DrawTaskResult, PingcodeOption } from '@/api/devreq'
 import { exportPoolLog, exportReleasedLog } from '@/api/log'
 import {
   DEV_FLOW_CLASS,
@@ -28,6 +28,7 @@ import {
 } from '@/constants/devreq'
 import { canDevReq, canReviewReq, canScheduleReq, isAdmin, ROLE_PM, ROLE_SALES } from '@/constants/user'
 import DevRequestActions from '@/components/DevRequestActions.vue'
+import DevDrawDialog from '@/components/DevDrawDialog.vue'
 import PingcodeSyncDialog from '@/components/PingcodeSyncDialog.vue'
 import EmptyIllustration from '@/components/illustrations/EmptyIllustration.vue'
 import ColumnConfig from '@/components/ColumnConfig.vue'
@@ -80,7 +81,7 @@ function onAdminViewChange(): void {
 
 /**
  * 本列表页的存储标识（列宽记忆 / 列配置共用）。
- * 本组件被 5 个环节页复用（我的需求/评审池/需求池/任务池/开发中心）：
+ * 本组件被 7 个环节页复用（我的需求/评审池/需求池/任务池/开发中心/验收中心/发布上线记录）：
  * 路由侧已给各页独立的组件实例（router-view 按 route.name 加 key），
  * 这里只需在实例创建时按当前页取一个固定标识，页与页之间互不影响。
  */
@@ -96,6 +97,8 @@ const tableId = (() => {
       return 'dev-pool'
     case '开发中心':
       return 'dev-battle'
+    case '验收中心':
+      return 'dev-accept'
     default:
       return 'dev-all'
   }
@@ -149,19 +152,24 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(10)
 const showStatusColumn = computed(() => !props.stage)
-/** 开发中心页：展示 PingCode 列与批量发布（其余页面不展示） */
+/** 开发中心页：展示 PingCode 列与「领取任务」/批量开发完成（其余页面不展示） */
 const isBattleStage = computed(() => props.stage === '开发中心')
+/** 验收中心页：展示负责人/分支列与批量上线 */
+const isAcceptStage = computed(() => props.stage === '验收中心')
 /** 需求池页：只等排期的需求（不再提供「开发」） */
 const isPoolStage = computed(() => props.stage === '需求池' && props.scheduled !== true)
-/** 任务池页：已在排期池排期的需求，开发工程师在这里领任务 */
+/** 任务池页：已在排期池排期的需求，管理员在这里指定开发；开发人员到开发中心抽奖领取 */
 const isTaskPool = computed(() => props.scheduled === true)
-/** 批量勾选适用于任务池/开发中心，且需具备开发权限（开发工程师/管理员） */
-const canBatchDevelop = computed(() => canDevReq(auth.roles))
-/** 选择列可选状态：任务池页=需求池状态（已排期），开发中心页=开发中心 */
+/** 批量勾选适用于任务池（管理员）/开发中心/验收中心，且需具备对应权限 */
+const canBatchDevelop = computed(() => isAdmin(auth.roles))
+/** 选择列可选状态：任务池页=需求池状态（已排期），开发中心/验收中心页=对应状态 */
 function isSelectable(r: DevRequest): boolean {
-  return isTaskPool.value ? r.status === '需求池' : r.status === '开发中心'
+  if (isTaskPool.value) {
+    return r.status === '需求池'
+  }
+  return r.status === props.stage
 }
-/** 发布上线记录页：展示上线时间列 + 时间筛选；操作列仅给管理员（撤回：已上线 → 开发中心） */
+/** 发布上线记录页：展示上线时间列 + 时间筛选；操作列仅给管理员（撤回：发布上线 → 验收中心） */
 const isReleasedStage = computed(() => props.released === true)
 /** 发布上线页的撤回按钮：仅管理员（与后端 devreqs/withdraw 的权限一致） */
 const canWithdrawReleased = computed(() => auth.isAdmin)
@@ -228,19 +236,21 @@ const stageDesc = computed(() => {
   }
   // 任务池与需求池共用 stage='需求池'，说明文案不同，故先于 switch 判断
   if (isTaskPool.value) {
-    return '已在「排期池」排好上线时间的需求（按预计上线时间先后排序），开发工程师挑选后点「开发」进入开发中心；未排期的需求请先在「排期池」设置上线时间。'
+    return '已在「排期池」排好上线时间的需求（按预计上线时间先后排序）；管理员在这里指定开发，开发工程师请到「开发中心」点「领取任务」抽奖领取。'
   }
   switch (props.stage) {
     case '评审池':
       return '所有新需求在此排队等待评审：按提交先后排列（先来先审），通过即进入需求池，待定暂留本池（可再改判）；驳回后如属误驳，管理员可撤回，需求回到本池重新评审。'
     case '需求池':
-      return '评审通过的需求在此集结（按优先级排序），等待产品经理在「排期池」安排上线时间；已排期的需求会移到「任务池」，由开发工程师在那里领任务。'
+      return '评审通过的需求在此集结（按优先级排序），等待产品经理在「排期池」安排上线时间；已排期的需求会移到「任务池」。'
     case '开发中心':
-      return '开发工程师完成开发后点「发布上线」立即上线（开发工程师或管理员，可批量）。'
-    case '已上线':
+      return '点「领取任务」由系统抽奖分配（优先级高的先派完才轮到下一层，不能挑任务）；开发完成后点「开发完成」送入验收中心。'
+    case '验收中心':
+      return '开发完成的任务在此等待验收；验收通过点「上线」即正式发布（开发工程师或管理员，可批量）。'
+    case '发布上线':
       return props.released
-        ? '已上线需求记录（按上线时间倒序）：支持按上线时间筛选。'
-        : '已上线需求。'
+        ? '已发布上线的需求记录（按上线时间倒序）：支持按上线时间筛选。'
+        : '已发布上线的需求。'
     default:
       return '您提交的全部需求与最新进度。'
   }
@@ -270,8 +280,8 @@ const assigneeOptions = ref<PingcodeOption[]>([])
  * 「只看我的」时提交人必然是自己，筛选无意义，直接隐藏。
  */
 const showSubmitter = computed(() => props.mine === true && !scopeMine.value)
-/** 当前页是否展示「负责人」筛选与列：开发中心 + 发布上线记录页 */
-const showAssignee = computed(() => isBattleStage.value || isReleasedStage.value)
+/** 当前页是否展示「负责人」筛选与列：开发中心 + 验收中心 + 发布上线记录页 */
+const showAssignee = computed(() => isBattleStage.value || isAcceptStage.value || isReleasedStage.value)
 async function loadAssigneeOptions(): Promise<void> {
   if (assigneeOptions.value.length) return
   try {
@@ -346,8 +356,8 @@ async function onAssigneeSubmit(): Promise<void> {
   }
 }
 
-/** 当前页是否展示「开发分支」筛选与列：开发中心 + 发布上线记录页 */
-const showBranch = computed(() => isBattleStage.value || isReleasedStage.value)
+/** 当前页是否展示「开发分支」筛选与列：开发中心 + 验收中心 + 发布上线记录页 */
+const showBranch = computed(() => isBattleStage.value || isAcceptStage.value || isReleasedStage.value)
 /** 可维护开发分支的角色：开发工程师 / 管理员（与后端 qly_can_develop_req 一致） */
 const canEditBranch = computed(() => canDevReq(auth.roles))
 /** 开发分支选项（筛选下拉：库里已有分支去重） */
@@ -398,7 +408,7 @@ async function onEditBranch(row: DevRequest): Promise<void> {
 /** 任务池可批量「开发」的勾选行 */
 const developableSelected = computed(() => selectedRows.value.filter((r) => r.status === '需求池'))
 
-/** 批量开发（任务池）：勾选后逐条「开发」（进入开发中心，开发工程师/管理员） */
+/** 批量开发（任务池）：勾选后逐条「开发」（进入开发中心，仅管理员） */
 const batchDevelopBusy = ref(false)
 async function onBatchDevelop(): Promise<void> {
   const ids = developableSelected.value.map((r) => r.id)
@@ -407,9 +417,9 @@ async function onBatchDevelop(): Promise<void> {
     return
   }
   await ElMessageBox.confirm(
-    `确定将勾选的 ${ids.length} 条需求进入开发吗？确认后它们将进入开发中心。`,
-    '批量开发',
-    { confirmButtonText: '确定开发', cancelButtonText: '取消', type: 'info' },
+    `确定将勾选的 ${ids.length} 条需求指定给开发吗？确认后它们将进入开发中心。`,
+    '批量指定开发',
+    { confirmButtonText: '确定', cancelButtonText: '取消', type: 'info' },
   )
   batchDevelopBusy.value = true
   try {
@@ -431,24 +441,48 @@ async function onBatchDevelop(): Promise<void> {
   }
 }
 
-/** 批量发布（开发中心）：勾选后一次性发布上线（直接上线） */
+/** 批量开发完成（开发中心）：勾选后送入验收中心 */
+const batchDevDoneBusy = ref(false)
+async function onBatchDevDone(): Promise<void> {
+  const ids = selectedRows.value.filter((r) => r.status === '开发中心').map((r) => r.id)
+  if (!ids.length) {
+    ElMessage.warning('请先勾选要提交验收的需求（仅开发中心状态）')
+    return
+  }
+  await ElMessageBox.confirm(
+    `确定将勾选的 ${ids.length} 条需求提交开发完成吗？确认后进入「验收中心」。`,
+    '批量开发完成',
+    { confirmButtonText: '确定完成', cancelButtonText: '取消', type: 'info' },
+  )
+  batchDevDoneBusy.value = true
+  try {
+    const res = await devDoneDevRequest(ids)
+    ElMessage.success(`已提交验收 ${res.affected} 条${res.skipped > 0 ? `，${res.skipped} 条已跳过` : ''}`)
+    selectedRows.value = []
+    await load()
+  } finally {
+    batchDevDoneBusy.value = false
+  }
+}
+
+/** 批量上线（验收中心）：勾选后一次性发布上线（终态「发布上线」） */
 const selectedRows = ref<DevRequest[]>([])
 const batchBusy = ref(false)
 function onSelectionChange(rows: DevRequest[]): void {
   selectedRows.value = rows
 }
-/** 只有「开发中心」状态的行参与批量发布（选择列已限制在本页，这里再兜底） */
-const publishableSelected = computed(() => selectedRows.value.filter((r) => r.status === '开发中心'))
+/** 只有「验收中心」状态的行参与批量上线（选择列已限制在本页，这里再兜底） */
+const publishableSelected = computed(() => selectedRows.value.filter((r) => r.status === '验收中心'))
 async function onBatchPublish(): Promise<void> {
   const ids = publishableSelected.value.map((r) => r.id)
   if (!ids.length) {
-    ElMessage.warning('请先勾选要发布的需求（仅开发中心状态）')
+    ElMessage.warning('请先勾选要发布的需求（仅验收中心状态）')
     return
   }
   await ElMessageBox.confirm(
-    `确定将勾选的 ${ids.length} 条需求发布上线吗？发布后立即上线（记录上线时间），不可撤回。`,
+    `确定将勾选的 ${ids.length} 条需求发布上线吗？发布后立即生效（记录上线时间），管理员可撤回。`,
     '批量发布上线',
-    { confirmButtonText: '确定发布', cancelButtonText: '取消', type: 'warning' },
+    { confirmButtonText: '确定上线', cancelButtonText: '取消', type: 'warning' },
   )
   batchBusy.value = true
   try {
@@ -464,10 +498,47 @@ async function onBatchPublish(): Promise<void> {
 /** 批量同步任务到 PingCode（开发中心）：弹窗填写关键字段后一次同步；已同步的自动跳过 */
 const syncBusy = ref(false)
 const syncDialogVisible = ref(false)
-/** 可同步的行：开发中心且尚未同步 */
+/** 可同步的行：开发中心且尚未同步（开发完成送验后不能再同步） */
 const syncableSelected = computed(() =>
-  selectedRows.value.filter((r) => r.status === '开发中心' && !r.pingcodeTaskId),
+  selectedRows.value.filter((r) => r.status === '开发中心' && !r.pingcodeTaskId && !r.devDoneAt),
 )
+/** 可批量开发完成的行：开发中心状态 */
+const devDoneSelected = computed(() => selectedRows.value.filter((r) => r.status === '开发中心'))
+
+/* —— 领取任务（抽奖）：先调接口确定结果，成功后开滚动动画 —— */
+const drawing = ref(false)
+const drawVisible = ref(false)
+const drawResult = ref<DrawTaskResult | null>(null)
+const drawDialogRef = ref<InstanceType<typeof DevDrawDialog> | null>(null)
+
+async function onDrawTask(): Promise<void> {
+  drawing.value = true
+  try {
+    // 1) 服务端先确定结果（优先级层先派完再轮下一层、层内随机）；无任务直接报错不开动画
+    drawResult.value = await drawTaskDevRequest()
+    // 2) 喂滚动素材：任务池当前标题（静默拉取，失败用组件内置占位词）
+    const titles: string[] = []
+    try {
+      const pool = await fetchDevRequests({ status: '需求池', planState: 'scheduled', pageSize: 20 } as DevQuery)
+      titles.push(...pool.items.filter((r) => r.id !== drawResult.value?.id).map((r) => r.title))
+    } catch {
+      /* 素材拉取失败不影响抽奖，走占位词 */
+    }
+    drawVisible.value = true
+    await nextTick()
+    drawDialogRef.value?.feed(titles)
+    drawDialogRef.value?.start()
+  } catch {
+    /* 错误提示由请求层统一弹出（如「任务池当前没有可领取的任务」） */
+  } finally {
+    drawing.value = false
+  }
+}
+
+function onDrawConfirm(): void {
+  // 领取成功 → 刷新列表（新任务已进入开发中心，「我的任务」口径也能看到）
+  void load()
+}
 function onBatchSync(): void {
   const ids = syncableSelected.value.map((r) => r.id)
   if (!ids.length) {
@@ -511,8 +582,8 @@ const BATTLE_SCOPE_KEY = 'command_dev_battle_scope'
 const battleScope = ref<'mine' | 'all'>(
   localStorage.getItem(BATTLE_SCOPE_KEY) === 'all' ? 'all' : 'mine',
 )
-/** 仅开发中心页展示该快捷筛选 */
-const showBattleScope = computed(() => isBattleStage.value)
+/** 仅开发中心/验收中心页展示该快捷筛选（我的任务 = 负责人是自己） */
+const showBattleScope = computed(() => isBattleStage.value || isAcceptStage.value)
 function onBattleScopeChange(): void {
   localStorage.setItem(BATTLE_SCOPE_KEY, battleScope.value)
   // 切到「我的任务」时清掉手选的负责人，避免两个条件叠加出空结果
@@ -983,7 +1054,11 @@ function hydrateFromQuery(q: RouteQuery): boolean {
   if (full || has('keyword')) filters.keyword = s('keyword')
   if (full || has('submitter')) filters.submitter = s('submitter')
   if (full || has('priority')) filters.priority = (s('priority') as DevPriority | '') || ''
-  if (full || has('status')) filters.status = (s('status') as DevStatus | '任务池' | '') || ''
+  if (full || has('status')) {
+    // 旧收藏/分享链接里可能还带「已上线」——统一映射为改名后的「发布上线」
+    const st = s('status')
+    filters.status = (st === '已上线' ? '发布上线' : st) as DevStatus | '任务池' | ''
+  }
   if (full || has('moduleId')) filters.moduleId = n('moduleId')
   if (full || has('assigneeId')) filters.assigneeId = s('assigneeId')
   if (full || has('branch')) filters.branch = s('branch')
@@ -1251,7 +1326,7 @@ watch(
             :width="36"
             @change="onToggleHidePending"
           />
-          <!-- 任务池：批量开发（开发工程师/管理员，进入开发中心） -->
+          <!-- 任务池：批量指定开发（仅管理员，进入开发中心；开发人员用「领取任务」抽奖） -->
           <el-button
             v-if="isTaskPool && canBatchDevelop"
             type="primary"
@@ -1266,6 +1341,13 @@ watch(
             :loading="poolExporting"
             @click="onExportPool"
           >导出 Excel</el-button>
+          <!-- 开发中心：领取任务（抽奖分配，结果由服务端确定；开发工程师/管理员） -->
+          <el-button
+            v-if="isBattleStage && canDevReq(auth.roles)"
+            type="primary"
+            :loading="drawing"
+            @click="onDrawTask"
+          >领取任务</el-button>
           <!-- 开发中心：批量同步任务到 PingCode（弹窗填写关键字段） -->
           <el-button
             v-if="isBattleStage"
@@ -1273,9 +1355,17 @@ watch(
             :loading="syncBusy"
             @click="onBatchSync"
           >批量同步任务{{ syncableSelected.length ? `（${syncableSelected.length}）` : '' }}</el-button>
-          <!-- 开发中心：批量发布上线 -->
+          <!-- 开发中心：批量开发完成（送入验收中心） -->
           <el-button
             v-if="isBattleStage"
+            type="primary"
+            :disabled="!devDoneSelected.length"
+            :loading="batchDevDoneBusy"
+            @click="onBatchDevDone"
+          >批量开发完成{{ devDoneSelected.length ? `（${devDoneSelected.length}）` : '' }}</el-button>
+          <!-- 验收中心：批量发布上线（终态「发布上线」） -->
+          <el-button
+            v-if="isAcceptStage && canDevReq(auth.roles)"
             type="primary"
             :disabled="!publishableSelected.length"
             :loading="batchBusy"
@@ -1304,7 +1394,7 @@ watch(
           @sort-change="onSortChange"
           @selection-change="onSelectionChange"
         >
-          <el-table-column v-if="isTaskPool || isBattleStage" type="selection" width="40" :selectable="isSelectable" />
+          <el-table-column v-if="isTaskPool || isBattleStage || isAcceptStage" type="selection" width="40" :selectable="isSelectable" />
 
           <template #empty>
             <EmptyIllustration :size="130" :text="emptyText" :sub-text="emptySubText" />
@@ -1477,7 +1567,7 @@ watch(
           </el-table-column>
 
           <!-- 操作列：编号列可点击进详情，不再重复放「详情」按钮。
-               发布上线记录页只给管理员展示「撤回」（已上线 → 开发中心，PingCode 工作项保留）；
+               发布上线记录页只给管理员展示「撤回」（发布上线 → 验收中心，PingCode 工作项保留）；
                「我的需求」里的已驳回需求，管理员可点「撤回」撤销驳回（回到评审池重新评审）。 -->
           <el-table-column
             v-if="!isReleasedStage || canWithdrawReleased"
@@ -1518,6 +1608,15 @@ watch(
       :default-branch="syncDefaultBranch"
       :branch-mixed="syncBranchMixed"
       @done="onSyncDone"
+    />
+
+    <!-- 领取任务 · 滚动抽奖机：结果已在点按钮时由服务端确定，这里只做展示 -->
+    <DevDrawDialog
+      v-if="drawResult"
+      ref="drawDialogRef"
+      v-model="drawVisible"
+      :result="drawResult"
+      @confirm="onDrawConfirm"
     />
 
     <!-- 开发中心「指定负责人」：选 PingCode 成员，留空保存 = 清除负责人 -->

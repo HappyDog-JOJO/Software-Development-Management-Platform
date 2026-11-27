@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * 需求管理模块：需求研发流接口。
  * 流程：需求提交 → 评审池（评审委员，驳回即作废，误驳可由管理员撤回）→ 需求池（开发工程师点「开发」认领）→
- *       开发中心（发布上线）→ 已上线（终态）。
+ *       开发中心（开发完成）→ 验收中心（上线）→ 发布上线（终态）。
  * （原「设计中心」环节已移除：需求池不再经产品经理认领设计，而是由开发工程师“开发”直接进入开发中心；
  *   开发中心也不再展示设计文档/设计人/负责人字段。）
  * 可见范围：评审委员/管理员全量；开发工程师可见需求池（待开发）与开发中心；提交人可见自己的。
@@ -29,7 +29,7 @@ function qly_devreq_priorities(): array
 /** 主任务状态集合（与前端 DevStatus 常量保持一致） */
 function qly_devreq_statuses(): array
 {
-    return ['评审池', '需求池', '开发中心', '待发布', '已上线', '已驳回', '已取消'];
+    return ['评审池', '需求池', '开发中心', '验收中心', '发布上线', '已驳回', '已取消'];
 }
 
 /** 附件落库（scene：submit提交/reject驳回/done完成/release上线） */
@@ -385,7 +385,7 @@ function qly_api_devreqs_neighbors(): void
     $listScopeKind = (string) qly_input('scope', '');
     $planRangeParams = [];
     if ($listScopeKind === 'schedule') {
-        $filterWhere .= " AND i.plan_release_date IS NOT NULL AND i.status IN ('需求池', '开发中心')";
+        $filterWhere .= " AND i.plan_release_date IS NOT NULL AND i.status IN ('需求池', '开发中心', '验收中心')";
         $planStart = qly_plan_bound('planStart');
         $planEnd = qly_plan_bound('planEnd');
         if ($planStart !== '' || $planEnd !== '') {
@@ -775,7 +775,15 @@ function qly_api_devreqs_update(): void
     qly_ok(null, '需求已修改');
 }
 
-/** 删除需求（提交人本人删自己的 / 管理员删全部；仅评审池阶段）。连同附件记录与落盘文件一起删除 */
+/**
+ * 删除需求。
+ * 权限与状态规则（2026-11 用户拍板）：
+ * - 管理员：可删「未发布上线」的全部需求（评审池/需求池/开发中心/验收中心/已驳回/已取消）；
+ *   发布上线（终态）不可删——历史成果要留痕。
+ * - 提交人本人：仍只能删自己「评审池」里的需求（评审开始后不可改删）。
+ * 已同步到 PingCode 的需求：先删除对应工作项（删失败/未配置则中止删除），保证两边一致。
+ * 连同附件记录与落盘文件一起删除。
+ */
 function qly_api_devreqs_delete(): void
 {
     $user = qly_auth_user();
@@ -785,11 +793,33 @@ function qly_api_devreqs_delete(): void
         qly_fail('需求不存在');
     }
     $isAdmin = qly_has_role($user, [QLY_ROLE_ADMIN]);
+    $status = (string) $row['status'];
     if (!$isAdmin && (int) $row['submitter_id'] !== (int) $user['id']) {
         qly_forbidden('仅提交人本人可删除需求');
     }
-    if ((string) $row['status'] !== '评审池') {
-        qly_fail('需求已进入评审，不可删除');
+    if ($isAdmin) {
+        if ($status === '发布上线') {
+            qly_fail('需求已发布上线，不可删除（历史成果留痕；如需下架请联系管理员另行处理）');
+        }
+    } else {
+        if ($status !== '评审池') {
+            qly_fail('需求已进入评审，不可删除');
+        }
+    }
+
+    // 已同步到 PingCode：先删工作项（删失败/未配置则中止，保持两边一致）
+    $pcTaskId = trim((string) ($row['pingcode_task_id'] ?? ''));
+    $pcTaskNo = trim((string) ($row['pingcode_task_no'] ?? ''));
+    if ($pcTaskId !== '') {
+        require_once __DIR__ . '/../inc/pingcode.php';
+        if (!qly_pingcode_configured()) {
+            qly_fail('该需求已同步到 PingCode，但 PingCode 未配置（缺少 PINGCODE_CLIENT_ID / PINGCODE_CLIENT_SECRET / PINGCODE_PROJECT_ID），无法删除；请先在 .env 补充配置');
+        }
+        try {
+            qly_pingcode_delete_task($pcTaskId);
+        } catch (Throwable $e) {
+            qly_fail('删除中止：删除 PingCode 工作项失败（' . ($pcTaskNo !== '' ? $pcTaskNo . '，' : '') . $e->getMessage() . '）。请先在 PingCode 处理或稍后重试，期间需求未被删除');
+        }
     }
 
     // 先收集待删除的上传文件路径（数据库删掉后就查不到了）
@@ -825,7 +855,7 @@ function qly_api_devreqs_delete(): void
         }
     }
 
-    qly_log($user, '提交需求', (string) $row['req_no'], '删除需求（评审前）：' . $row['title']);
+    qly_log($user, '提交需求', (string) $row['req_no'], '删除需求（' . $status . '）：' . $row['title'] . ($pcTaskId !== '' ? '；已删除 PingCode 工作项' . ($pcTaskNo !== '' ? '（' . $pcTaskNo . '）' : '') : ''));
     qly_ok(null, '需求已删除');
 }
 
@@ -939,7 +969,7 @@ function qly_api_devreqs_review(): void
 /**
  * 修改需求优先级（评审委员 / 产品经理 / 管理员；各列表行内直接调整）。
  * 说明：提交需求时不选优先级（默认「中」），优先级由上述角色按实际情况调整；
- * 任意环节均可调整（含已上线，用于事后修正登记），操作写入流转日志。
+ * 任意环节均可调整（含发布上线，用于事后修正登记），操作写入流转日志。
  */
 function qly_api_devreqs_priority(): void
 {
@@ -1046,8 +1076,8 @@ function qly_api_devreqs_schedule(): void
     $page = max(1, qly_input_int('page', 1));
     $pageSize = min(200, max(1, qly_input_int('pageSize', 20)));
     $offset = ($page - 1) * $pageSize;
-    // 已上线的需求不再出现在排期里（上线后由「发布上线」页承接）
-    $scheduled = " AND i.plan_release_date IS NOT NULL AND i.status IN ('需求池', '开发中心')";
+    // 已发布上线的需求不再出现在排期里（上线后由「发布上线」记录页承接）
+    $scheduled = " AND i.plan_release_date IS NOT NULL AND i.status IN ('需求池', '开发中心', '验收中心')";
     // 预计上线时间区间筛选（planStart / planEnd，YYYY-MM-DD）
     $rangeWhere = '';
     $rangeParams = [];
@@ -1094,7 +1124,7 @@ function qly_api_devreqs_schedule(): void
 /**
  * 开发排期 · 设置 / 修改 / 取消预计上线时间。
  * 参数：id 或 ids[]（批量，供「添加排期」一次选多条）；planReleaseDate（YYYY-MM-DD，空=取消排期）。
- * 只有评审通过（需求池 / 开发中心）的需求能排期：已上线、评审池、已驳回、已取消一律拒绝；
+ * 只有评审通过（需求池 / 开发中心）的需求能排期：发布上线、评审池、已驳回、已取消一律拒绝；
  * 已排期的需求再次设置视为修改（列表里直接改日期），不会产生重复排期。
  */
 function qly_api_devreqs_schedule_set(): void
@@ -1140,7 +1170,7 @@ function qly_api_devreqs_schedule_set(): void
         }
         $status = (string) $row['status'];
         if (!in_array($status, ['需求池', '开发中心'], true)) {
-            $reason = $status === '已上线' ? '已上线的需求不能排期' : '只有评审通过的需求才能排期';
+            $reason = $status === '发布上线' ? '已发布上线的需求不能排期' : '只有评审通过的需求才能排期';
             qly_fail($reason . '：' . (string) $row['req_no']);
         }
         $rows[] = $row;
@@ -1264,12 +1294,14 @@ function qly_api_devreqs_insert_task(): void
     qly_ok(['id' => $id, 'reqNo' => $reqNo], '任务已插入排期池，可到任务池认领开发');
 }
 
-/** 开发（认领开发）：需求池 → 开发中心（开发工程师 / 管理员点击「开发」直接进入开发中心） */
+/** 开发（管理员在任务池指定开发）：需求池 → 开发中心。
+ * 权限说明：普通开发工程师不再自行挑任务，改为在开发中心「领取任务」（抽奖）；
+ * 任务池的「开发」按钮只对管理员开放（服务端同样只认管理员）。 */
 function qly_api_devreqs_develop(): void
 {
     $user = qly_auth_user();
-    if (!qly_can_develop_req($user)) {
-        qly_forbidden('仅开发工程师或管理员可开发需求');
+    if (!qly_has_role($user, [QLY_ROLE_ADMIN])) {
+        qly_forbidden('仅管理员可在任务池指定开发；开发工程师请到开发中心「领取任务」');
     }
     $id = qly_input_int('id', 0);
     $row = qly_one('SELECT * FROM `dev_request` WHERE id = :id', [':id' => $id]);
@@ -1297,12 +1329,145 @@ function qly_api_devreqs_develop(): void
         'assignee_name' => $name,
         'updated_at' => $now,
     ]);
-    qly_log($user, '需求开发', (string) $row['req_no'], '开发工程师认领开发，进入开发中心：' . $row['title']);
+    qly_log($user, '需求开发', (string) $row['req_no'], '管理员指定开发，进入开发中心：' . $row['title'] . '（负责人：' . $name . '）');
     qly_notify([(int) $row['submitter_id']], '您的需求已进入开发', '开发工程师 ' . $name . ' 已认领需求 ' . $row['req_no'] . '，正在开发中', '/dev/reqs/' . $id, (int) $user['id']);
     qly_ok(null, '开发任务已创建，需求进入开发中心');
 }
 
-/** 开发中心发布上线（开发工程师或管理员，支持批量）→ 直接上线（记录上线时间与操作人） */
+/**
+ * 抽奖领任务（开发中心「领取任务」按钮；开发工程师 / 管理员）。
+ * 分配规则：服务端强制「最高优先级层派完才轮到下一层」——先取候选里可用优先级最高的一层
+ * （紧急 > 高 > 中 > 低），同层内随机抽一条，防止开发人员挑任务。
+ * 事务 + SELECT ... FOR UPDATE 锁定候选行，避免两人并发抽到同一条。
+ * 返回抽中需求摘要，前端抽奖动画用它展示结果。
+ */
+function qly_api_devreqs_draw_task(): void
+{
+    $user = qly_auth_user();
+    if (!qly_can_develop_req($user)) {
+        qly_forbidden('仅开发工程师或管理员可领取任务');
+    }
+    $name = $user['name'] !== '' ? (string) $user['name'] : (string) $user['account'];
+    $now = date('Y-m-d H:i:s');
+
+    $pdo = qly_db();
+    $pdo->beginTransaction();
+    try {
+        // 候选：任务池（已排期、未认领）的需求，行锁防并发重复抽取
+        $rows = qly_all(
+            'SELECT id, req_no, title, priority, module_name, plan_release_date, submitter_id'
+            . " FROM `dev_request` WHERE status = '需求池' AND plan_release_date IS NOT NULL"
+            . ' ORDER BY id ASC FOR UPDATE'
+        );
+        if (!$rows) {
+            $pdo->rollBack();
+            qly_fail('任务池当前没有可领取的任务（需已排期且未被认领）');
+        }
+        // 优先级层：紧急 > 高 > 中 > 低；取最高非空层，层内随机
+        $layers = ['紧急', '高', '中', '低'];
+        $picked = null;
+        foreach ($layers as $layer) {
+            $layerRows = array_values(array_filter($rows, fn(array $r): bool => (string) $r['priority'] === $layer));
+            if ($layerRows) {
+                $picked = $layerRows[random_int(0, count($layerRows) - 1)];
+                break;
+            }
+        }
+        if ($picked === null) {
+            $pdo->rollBack();
+            qly_fail('任务池当前没有可领取的任务（需已排期且未被认领）');
+        }
+        $id = (int) $picked['id'];
+        // 认领即成为负责人：姓名写进 assignee_name（「我的任务」按姓名匹配），
+        // 同时按姓名反查 PingCode 成员 id 一起落库（反查不到就留空，不影响领取）。
+        $memberId = qly_devreq_member_id_by_name($name);
+        qly_update('dev_request', $id, [
+            'status' => '开发中心',
+            'battle_at' => $now,
+            'assignee_id' => $memberId !== '' ? $memberId : null,
+            'assignee_name' => $name,
+            'updated_at' => $now,
+        ]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        // qly_fail 直接 exit 不会走到这里；能进 catch 的是 PDO/代码异常，兜底通用提示
+        qly_fail('领取任务失败，请重试');
+    }
+
+    qly_log($user, '需求开发', (string) $picked['req_no'], '抽奖领取任务，进入开发中心：' . $picked['title'] . '（优先级：' . $picked['priority'] . '，负责人：' . $name . '）');
+    qly_notify(
+        [(int) $picked['submitter_id']],
+        '您的需求已被领取开发',
+        '【' . $picked['title'] . '】已被 ' . $name . ' 领取，正在开发中',
+        '/dev/reqs/' . (int) $picked['id'],
+        (int) $user['id']
+    );
+    qly_ok([
+        'id' => (int) $picked['id'],
+        'reqNo' => (string) $picked['req_no'],
+        'title' => (string) $picked['title'],
+        'priority' => (string) $picked['priority'],
+        'moduleName' => (string) ($picked['module_name'] ?? ''),
+        'planReleaseDate' => (string) ($picked['plan_release_date'] ?? ''),
+    ], '领取成功，开始开发吧');
+}
+
+/** 开发完成（开发中心 → 验收中心；开发工程师 / 管理员，支持批量）。
+ *  验收中心里点「上线」才正式发布；开发完成只标记 dev_done_at（此前历史遗留字段，正好复用）。 */
+function qly_api_devreqs_dev_done(): void
+{
+    $user = qly_auth_user();
+    if (!qly_has_role($user, [QLY_ROLE_DEV, QLY_ROLE_ADMIN])) {
+        qly_forbidden('仅开发工程师或管理员可提交开发完成');
+    }
+    $ids = qly_input('ids');
+    if (is_array($ids) && $ids) {
+        $targets = array_values(array_unique(array_map('intval', $ids)));
+    } else {
+        // 兼容单选场景
+        $one = qly_input_int('id', 0);
+        $targets = $one > 0 ? [$one] : [];
+    }
+    if (!$targets) {
+        qly_fail('请选择要提交验收的需求');
+    }
+    $name = $user['name'] !== '' ? (string) $user['name'] : (string) $user['account'];
+    $now = date('Y-m-d H:i:s');
+    $okCount = 0;
+    $skipCount = 0;
+    foreach ($targets as $tid) {
+        if ($tid <= 0) {
+            $skipCount++;
+            continue;
+        }
+        $row = qly_one('SELECT * FROM `dev_request` WHERE id = :id', [':id' => $tid]);
+        if (!$row || (string) $row['status'] !== '开发中心') {
+            $skipCount++;
+            continue;
+        }
+        qly_update('dev_request', $tid, [
+            'status' => '验收中心',
+            'dev_done_at' => $now,
+            'updated_at' => $now,
+        ]);
+        qly_log($user, '需求完成', (string) $row['req_no'], '提交开发完成，进入验收中心：' . $row['title'] . '（开发工程师：' . $name . '）');
+        $watchIds = array_values(array_unique(array_filter([
+            (int) $row['submitter_id'],
+        ])));
+        qly_notify($watchIds, '您的需求已提交验收', '【' . $row['title'] . '】开发完成，已进入验收中心，验收通过后正式发布', '/dev/reqs/' . $tid, (int) $user['id']);
+        $okCount++;
+    }
+    if ($okCount === 0) {
+        qly_fail('没有可提交的需求（需处于开发中心）');
+    }
+    $msg = '已提交验收 ' . $okCount . ' 条' . ($skipCount > 0 ? '，另有 ' . $skipCount . ' 条已跳过（状态不符）' : '');
+    qly_ok(['affected' => $okCount, 'skipped' => $skipCount], $msg);
+}
+
+/** 验收中心发布上线（开发工程师或管理员，支持批量）→ 直接上线（状态=发布上线，记录上线时间与操作人） */
 function qly_api_devreqs_battle_publish(): void
 {
     $user = qly_auth_user();
@@ -1330,17 +1495,17 @@ function qly_api_devreqs_battle_publish(): void
             continue;
         }
         $row = qly_one('SELECT * FROM `dev_request` WHERE id = :id', [':id' => $tid]);
-        if (!$row || (string) $row['status'] !== '开发中心') {
+        if (!$row || (string) $row['status'] !== '验收中心') {
             $skipCount++;
             continue;
         }
         qly_update('dev_request', $tid, [
-            'status' => '已上线',
+            'status' => '发布上线',
             'released_at' => $now,
             'released_by' => $name,
             'updated_at' => $now,
         ]);
-        qly_log($user, '需求发布', (string) $row['req_no'], '发布上线：' . $row['title'] . '（开发工程师发布）');
+        qly_log($user, '需求发布', (string) $row['req_no'], '发布上线：' . $row['title'] . '（验收通过，开发工程师发布）');
         $watchIds = array_values(array_unique(array_filter([
             (int) $row['submitter_id'],
         ])));
@@ -1348,7 +1513,7 @@ function qly_api_devreqs_battle_publish(): void
         $okCount++;
     }
     if ($okCount === 0) {
-        qly_fail('没有可发布的需求（需处于开发中心）');
+        qly_fail('没有可发布的需求（需处于验收中心）');
     }
     $msg = '已上线 ' . $okCount . ' 条' . ($skipCount > 0 ? '，另有 ' . $skipCount . ' 条已跳过（状态不符）' : '');
     qly_ok(['affected' => $okCount, 'skipped' => $skipCount], $msg);
@@ -1356,10 +1521,10 @@ function qly_api_devreqs_battle_publish(): void
 
 /**
  * 撤回（仅管理员）：把需求的处理进度退回上一步（正向流程退一步；已驳回→评审池用于撤销误驳；已取消为终态不可撤回）。
- * 流转规则：需求池 → 评审池；开发中心 → 需求池；已上线 → 开发中心；已驳回 → 评审池（撤销误驳回，等待重新评审）。
- * 回退时清理该环节产生的登记（评审结果/进入开发/上线登记），保证状态与字段自洽；
+ * 流转规则：需求池 → 评审池；开发中心 → 需求池；验收中心 → 开发中心；发布上线 → 验收中心；已驳回 → 评审池。
+ * 回退时清理该环节产生的登记（评审结果/进入开发/开发完成/上线登记），保证状态与字段自洽；
  * 退回评审池时同时清除评审待定标记（等待重新评审）。操作写入流转日志并通知相关人。
- * PingCode 工作项：已上线 → 开发中心（发布上线页的「撤回」）只退回本地进度，
+ * PingCode 工作项：发布上线 → 验收中心、验收中心 → 开发中心（回退后任务仍在进行中）只退回本地进度，
  *   PingCode 上的工作项保留、不删除（开发还要继续跟进），同步记录与负责人一并保留；
  *   其它环节（开发中心 → 需求池、需求池 → 评审池）仍会删除对应 PingCode 工作项，
  *   删除失败则中止撤回（保持内外一致），由用户重试或先手动处理 PingCode。
@@ -1377,7 +1542,13 @@ function qly_api_devreqs_withdraw(): void
     }
     $status = (string) $row['status'];
     // 正向流程退一步；已驳回 → 评审池 = 撤销误驳回（已取消/评审池不在映射内，不可撤回）
-    $map = ['需求池' => '评审池', '开发中心' => '需求池', '已上线' => '开发中心', '已驳回' => '评审池'];
+    $map = [
+        '需求池' => '评审池',
+        '开发中心' => '需求池',
+        '验收中心' => '开发中心',
+        '发布上线' => '验收中心',
+        '已驳回' => '评审池',
+    ];
     if (!isset($map[$status])) {
         if ($status === '评审池') {
             qly_fail('需求已在评审池，无法再撤回');
@@ -1392,9 +1563,9 @@ function qly_api_devreqs_withdraw(): void
     $pcTaskId = trim((string) ($row['pingcode_task_id'] ?? ''));
     $pcTaskNo = trim((string) ($row['pingcode_task_no'] ?? ''));
     $pingcodeDeleted = false;
-    // 已上线 → 开发中心：撤回只是把进度退回开发中心继续改，PingCode 上的工作项还要继续跟进，
-    // 因此保留不删除（同步记录、负责人一并保留）。
-    $keepPingcode = ($status === '已上线');
+    // 发布上线 → 验收中心、验收中心 → 开发中心：撤回只是把进度退回上一环节继续处理，
+    // PingCode 上的工作项还要继续跟进，因此保留不删除（同步记录、负责人一并保留）。
+    $keepPingcode = in_array($status, ['发布上线', '验收中心'], true);
     if ($pcTaskId !== '' && !$keepPingcode) {
         require_once __DIR__ . '/../inc/pingcode.php';
         if (!qly_pingcode_configured()) {
@@ -1430,8 +1601,15 @@ function qly_api_devreqs_withdraw(): void
             'released_at' => null,
             'released_by' => null,
         ];
+    } elseif ($target === '开发中心') {
+        // 退回开发中心：清除开发完成登记与上线登记
+        $update += [
+            'dev_done_at' => null,
+            'released_at' => null,
+            'released_by' => null,
+        ];
     } else {
-        // 退回开发中心：清除上线登记
+        // 退回验收中心：清除上线登记（开发完成登记保留）
         $update += [
             'released_at' => null,
             'released_by' => null,
@@ -1850,6 +2028,11 @@ function qly_api_devreqs_sync_task(): void
         }
         $row = qly_one(qly_devreq_base_select() . qly_devreq_base_from() . ' WHERE i.id = :id', [':id' => $tid]);
         if (!$row || (string) $row['status'] !== '开发中心') {
+            $skipCount++;
+            continue;
+        }
+        // 开发完成（进入验收中心）后不能再同步：工作项应反映开发中的任务
+        if ((string) ($row['dev_done_at'] ?? '') !== '') {
             $skipCount++;
             continue;
         }

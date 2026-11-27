@@ -136,10 +136,22 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'dev/accept',
+        name: 'DevAccept',
+        component: () => import('@/views/dev/DevListView.vue'),
+        props: { stage: '验收中心' as DevStatus },
+        meta: {
+          title: '验收中心',
+          roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN],
+          icon: 'accept',
+          group: '开发管理',
+        },
+      },
+      {
         path: 'dev/release',
         name: 'DevRelease',
         component: () => import('@/views/dev/DevListView.vue'),
-        props: { stage: '已上线' as DevStatus, released: true },
+        props: { stage: '发布上线' as DevStatus, released: true },
         meta: { title: '发布上线', roles: [ROLE_COMMITTEE, ROLE_ADMIN], icon: 'release', group: '开发管理' },
       },
       {
@@ -264,6 +276,7 @@ export const MENU: MenuNode[] = [
   { path: '/dev/schedule', key: 'DevSchedule', title: '排期池', icon: 'schedule', group: '开发管理', roles: [ROLE_PM, ROLE_ADMIN] },
   { path: '/dev/task', key: 'DevTaskPool', title: '任务池', icon: 'task', group: '开发管理', roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN] },
   { path: '/dev/battle', key: 'DevBattle', title: '开发中心', icon: 'battle', group: '开发管理', roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN] },
+  { path: '/dev/accept', key: 'DevAccept', title: '验收中心', icon: 'accept', group: '开发管理', roles: [ROLE_DEV, ROLE_PM, ROLE_COMMITTEE, ROLE_ADMIN] },
   { path: '/dev/release', key: 'DevRelease', title: '发布上线', icon: 'release', group: '开发管理', roles: [ROLE_COMMITTEE, ROLE_ADMIN] },
   // 销售分析（放在开发管理之后、系统管理之前）
   { path: '/sales/loss/create', key: 'LossCreate', title: '输单登记', icon: 'edit', group: '销售分析', roles: [ROLE_SALES, ROLE_MANAGER, ROLE_ADMIN] },

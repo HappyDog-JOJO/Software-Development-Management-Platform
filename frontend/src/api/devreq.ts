@@ -64,12 +64,32 @@ export function reviewDevRequest(
   return http.post<null>('/api.php?r=devreqs/review', { id, action, ...payload })
 }
 
-/** 开发（认领开发）：任务池（已排期需求）→ 开发中心（开发工程师 / 管理员点「开发」直接进入开发中心） */
+/** 开发（管理员在任务池指定开发）：任务池 → 开发中心（仅管理员；开发人员请用「领取任务」） */
 export function developDevRequest(id: number): Promise<null> {
   return http.post<null>('/api.php?r=devreqs/develop', { id })
 }
 
-/** 开发中心发布上线（开发工程师/管理员，支持批量）：开发中心 → 已上线（记录上线时间与操作人） */
+/** 抽奖领任务（开发中心「领取任务」）：服务端按优先级层先派完再轮下一层、层内随机，
+ *  返回抽中的需求摘要（前端滚动动画定格展示用）。 */
+export interface DrawTaskResult {
+  id: number
+  reqNo: string
+  title: string
+  priority: DevPriority | string
+  moduleName: string
+  planReleaseDate: string
+}
+
+export function drawTaskDevRequest(): Promise<DrawTaskResult> {
+  return http.post<DrawTaskResult>('/api.php?r=devreqs/draw-task')
+}
+
+/** 开发完成（开发中心 → 验收中心；开发工程师/管理员，支持批量）：验收中心里点「上线」才正式发布 */
+export function devDoneDevRequest(ids: number[]): Promise<{ affected: number; skipped: number }> {
+  return http.post<{ affected: number; skipped: number }>('/api.php?r=devreqs/dev-done', { ids })
+}
+
+/** 验收中心发布上线（开发工程师/管理员，支持批量）：验收中心 → 发布上线终态（记录上线时间与操作人） */
 export function battlePublishDevRequest(ids: number[]): Promise<{ affected: number; skipped: number }> {
   return http.post<{ affected: number; skipped: number }>('/api.php?r=devreqs/battle-publish', { ids })
 }
@@ -133,7 +153,7 @@ export function setScheduleDate(
   return http.post<{ updated: number }>('/api.php?r=devreqs/schedule-set', { ids, planReleaseDate })
 }
 
-/** 撤回需求（仅管理员）：把处理进度退回上一步（需求池→评审池 / 开发中心→需求池 / 已上线→开发中心） */
+/** 撤回需求（仅管理员）：把处理进度退回上一步（需求池→评审池 / 开发中心→需求池 / 验收中心→开发中心 / 发布上线→验收中心） */
 export function withdrawDevRequest(id: number): Promise<{ status: string }> {
   return http.post<{ status: string }>('/api.php?r=devreqs/withdraw', { id })
 }

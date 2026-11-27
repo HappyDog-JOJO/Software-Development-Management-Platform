@@ -52,8 +52,9 @@ const listScope = computed<Record<string, string>>(() => {
 const reqId = computed(() => Number(route.params.id) || 0)
 
 /**
- * 步骤条进度：按流转六站（评审池→需求池→排期池→任务池→开发中心→已上线）。
- * 已排期的需求池需求直接落在「任务池」；已驳回停在评审池；已取消（-1）不展示步骤条。
+ * 步骤条进度：按流转七站（评审池→需求池→排期池→任务池→开发中心→验收中心→发布上线）。
+ * 已排期的需求池需求直接落在「任务池」；已驳回停在评审池；已取消（-1）不展示步骤条；
+ * 发布上线 = 最后一站（devFlowIndex 返回 6，恰好越界一站 → 全站点亮）。
  */
 const stepActive = computed(() => {
   if (!detail.value) return 0
@@ -397,6 +398,11 @@ watch(reqId, load)
               <div v-if="detail.planReleaseDate" class="meta-row">
                 <span class="meta-row__label">预计上线</span>
                 <span class="meta-row__value">{{ fmtDate(detail.planReleaseDate) }}<span v-if="detail.planReleaseBy" class="meta-row__sub">排期人：{{ detail.planReleaseBy }}</span></span>
+              </div>
+              <!-- 开发完成时间：开发中心点「开发完成」送验后才有值 -->
+              <div v-if="detail.devDoneAt" class="meta-row">
+                <span class="meta-row__label">开发完成</span>
+                <span class="meta-row__value">{{ fmtDateTime(detail.devDoneAt) }}</span>
               </div>
               <div class="meta-row">
                 <span class="meta-row__label">上线时间</span>
