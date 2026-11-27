@@ -326,11 +326,16 @@ async function onAssigneeSubmit(): Promise<void> {
   const row = assigneeRow.value
   if (!row) return
   const v = assigneeValue.value || ''
+  // 负责人必填：不允许清空（清空会让任务从「我的任务」口径里消失，无人认领）
+  if (v === '') {
+    ElMessage.warning('负责人不能为空，请选择一个负责人')
+    return
+  }
   let memberId = ''
   let memberName = ''
   if (v.startsWith('local:')) {
     memberName = v.slice(6)
-  } else if (v !== '') {
+  } else {
     const hit = assigneeOptions.value.find((m) => m.id === v)
     if (!hit) {
       ElMessage.warning('请选择负责人')
@@ -346,7 +351,7 @@ async function onAssigneeSubmit(): Promise<void> {
   assigneeSaving.value = true
   try {
     await setDevRequestAssignee(row.id, memberId, memberName)
-    ElMessage.success(memberName ? '负责人已改为 ' + memberName : '负责人已清空')
+    ElMessage.success('负责人已改为 ' + memberName)
     assigneeDialogVisible.value = false
     await load()
   } catch {
@@ -1633,7 +1638,7 @@ watch(
       @close="onDrawClose"
     />
 
-    <!-- 开发中心「指定负责人」：选 PingCode 成员，留空保存 = 清除负责人 -->
+    <!-- 开发中心「指定负责人」：负责人必填（清空会让任务无人认领，不允许） -->
     <el-dialog v-model="assigneeDialogVisible" title="指定负责人" width="460px" append-to-body>
       <div class="plan-form">
         <div class="plan-form__row">
@@ -1645,8 +1650,7 @@ watch(
           <el-select
             v-model="assigneeValue"
             filterable
-            clearable
-            placeholder="选择负责人（清空 = 不指定）"
+            placeholder="请选择负责人（必选）"
             style="width: 260px"
           >
             <el-option
@@ -1658,7 +1662,7 @@ watch(
           </el-select>
         </div>
         <div class="plan-form__tip">
-          留空保存 = 清除负责人；已同步 PingCode 的需求，这里只改平台记录，工作项上的负责人需到 PingCode 调整。
+          负责人不能为空：换人请直接选择新的负责人。已同步 PingCode 的需求，这里只改平台记录，工作项上的负责人需到 PingCode 调整。
         </div>
       </div>
       <template #footer>

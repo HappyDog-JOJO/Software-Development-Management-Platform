@@ -1886,9 +1886,10 @@ function qly_api_devreqs_assignee(): void
     $id = qly_input_int('id', 0);
     $memberId = trim((string) qly_input('memberId', ''));
     $memberName = trim((string) qly_input('memberName', ''));
+    // 负责人必填（2026-11 用户拍板）：清空会让任务从「我的任务」口径里消失，无人认领；
+    // 需求所属的需求（已认领的）必须始终有人负责，换人只能「改为另一个人」。
     if ($memberName === '') {
-        // 传空 = 清除负责人
-        $memberId = '';
+        qly_fail('负责人不能为空，请选择一个负责人（换人请直接选择新人，不允许清空）');
     }
     if (mb_strlen($memberName) > 60) {
         qly_fail('负责人姓名过长');
@@ -1921,7 +1922,7 @@ function qly_api_devreqs_assignee(): void
         '更新负责人：' . $row['title'] . '（' . ($beforeName !== '' ? $beforeName : '空') . ' → ' . ($memberName !== '' ? $memberName : '空') . '）'
     );
     $synced = trim((string) ($row['pingcode_task_id'] ?? '')) !== '';
-    $msg = $memberName !== '' ? '负责人已改为 ' . $memberName : '负责人已清空';
+    $msg = '负责人已改为 ' . $memberName;
     if ($synced) {
         $msg .= '（已同步 PingCode 的需求，此处只改平台记录）';
     }
